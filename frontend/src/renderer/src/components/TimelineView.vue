@@ -163,8 +163,15 @@ const {
       @pointerdown="onTrackPointerDown"
     >
       <div
-        class="absolute top-1 h-2 cursor-grab rounded-full bg-zinc-500 hover:bg-zinc-400 active:cursor-grabbing active:bg-zinc-300"
-        :style="{ left: thumbLeftPx + 'px', width: thumbWidthPx + 'px' }"
+        class="absolute cursor-grab rounded-full bg-zinc-500 hover:bg-zinc-400 active:cursor-grabbing active:bg-zinc-300"
+        :style="{
+          // Thumb thickness tracks the lane so bumping SCROLLBAR_HEIGHT grows
+          // both; 4px margins keep it centred (thumb = lane - 8).
+          top: '4px',
+          height: SCROLLBAR_HEIGHT - 8 + 'px',
+          left: thumbLeftPx + 'px',
+          width: thumbWidthPx + 'px'
+        }"
         @pointerdown="onThumbPointerDown"
         @pointermove="onThumbPointerMove"
         @pointerup="onThumbPointerUp"

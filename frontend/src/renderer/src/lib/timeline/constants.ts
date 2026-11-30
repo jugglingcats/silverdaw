@@ -17,7 +17,7 @@ export const RULER_HEIGHT = 28
  *  top and bottom. Small so clips fill most of the row height. */
 export const CLIP_VERTICAL_PADDING = 2
 // Reserve the vertical scrollbar lane to avoid layout jitter.
-export const SCROLLBAR_HEIGHT = 12
+export const SCROLLBAR_HEIGHT = 24
 export const SCROLLBAR_WIDTH = 12
 
 // ─── Horizontal zoom (px per second) ────────────────────────────────────────
