@@ -4,45 +4,49 @@
 // Three-band mode draws the low / mid / high amplitude envelopes produced by
 // the backend's zero-phase crossover (180 Hz / 4 kHz nominals) overlaid at one
 // vertical centre and scale, low first so each lighter band sits on top —
-// not in stacked rows. Renderers fall back to the summary lane whenever band
-// data is unavailable (while loading, or for live recordings).
+// not in stacked rows. Bands draw through the same one-pixel columns and LOD
+// selection as the other modes; only the excursion curve and colours differ.
+// Renderers fall back to the summary lane whenever band data is unavailable
+// (while loading, or for live recordings).
 
 /** Draw order low → mid → high. */
 export const BAND_LANE_COLORS = [0x2269a9, 0x84afc6, 0xd5d8dc] as const
 
 /**
- * Per-lane draw alpha. The low band is semi-transparent so it blends with the
- * clip fill behind it instead of reading as a solid cutout, while the lighter
- * mid/high bands stay opaque on top.
+ * Per-lane draw alpha. Bands start fully opaque: a translucent low band blends
+ * into the saturated clip fill and muddies the bass (review finding). The dial
+ * stays here so the compositing can be retuned against the reference look
+ * without touching the renderers.
  */
-export const BAND_LANE_ALPHAS = [0.6, 1, 1] as const
-
-/**
- * Temporal grain of the drawn band envelopes: one drawn column aggregates this
- * many milliseconds of audio. The band envelopes are loudness shapes, not
- * sample detail — decimating them to a fixed grain gives the coarse, smoothed
- * look three-band mode targets instead of the summary's per-pixel bars. The
- * summary and stereo modes keep their untouched one-pixel columns.
- */
-export const BAND_COLUMN_MS = 40
-
-/**
- * Upper bound on the decimated column width in pixels. At high zoom a fixed
- * millisecond grain would grow into very wide bars, so past this width the
- * grain refines again and detail returns for close-up editing.
- */
-export const BAND_COLUMN_MAX_PX = 24
-
-/**
- * Pixel width of one drawn band column at `pxPerSecond` viewport scale:
- * `BAND_COLUMN_MS` worth of audio, clamped to a whole column and to
- * {@link BAND_COLUMN_MAX_PX}. The Clip Editor passes its world px-per-source-
- * second, which is the same quantity, so both surfaces share one grain.
- */
-export function bandColumnStep(pxPerSecond: number): number {
-  if (!(pxPerSecond > 0)) return 1
-  return Math.max(1, Math.min(BAND_COLUMN_MAX_PX, Math.round((pxPerSecond * BAND_COLUMN_MS) / 1000)))
-}
+export const BAND_LANE_ALPHAS = [1, 1, 1] as const
 
 /** Band lanes a peaks payload carries when it has frequency data. */
 export const BAND_LANE_COUNT = BAND_LANE_COLORS.length
+
+// Dark neutral the three-band clip fill mixes toward (zinc-900), matching the
+// reference look's dark background.
+const FILL_MIX_TARGET = { r: 24, g: 24, b: 27 }
+/** How much of the target replaces the palette fill. */
+const FILL_MIX = 0.6
+/** How far each channel is pulled toward the channel mean (desaturation). */
+const FILL_DESATURATE = 0.5
+
+/**
+ * Clip fill for three-band clips: the track's palette fill darkened and
+ * desaturated toward a neutral. The band lanes are opaque and drawn over this
+ * fill, so a saturated fill swallows the bass lane (blue-on-blue and friends);
+ * the desaturated dark fill restores transient contrast while the clip's
+ * border, header and selection still carry the track's identity. No other
+ * mode and no global palette changes.
+ */
+export function threeBandClipFill(paletteFill: number): number {
+  const r = (paletteFill >> 16) & 0xff
+  const g = (paletteFill >> 8) & 0xff
+  const b = paletteFill & 0xff
+  const mean = (r + g + b) / 3
+  const desaturate = (c: number): number => c + (mean - c) * FILL_DESATURATE
+  const mix = (c: number, target: number): number => desaturate(c) * (1 - FILL_MIX) + target * FILL_MIX
+  return (Math.round(mix(r, FILL_MIX_TARGET.r)) << 16) |
+    (Math.round(mix(g, FILL_MIX_TARGET.g)) << 8) |
+    Math.round(mix(b, FILL_MIX_TARGET.b))
+}

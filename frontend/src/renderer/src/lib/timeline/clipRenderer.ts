@@ -18,10 +18,12 @@ import { useUiStore } from '@/stores/uiStore'
 import { pickPeaksLod } from '@/lib/peaksLod'
 import { envelopeGainAtMs } from '@/lib/envelope'
 import { updateWaveMeshGeometry } from '@/lib/wave-mesh-geometry'
-import { BAND_LANE_ALPHAS, BAND_LANE_COLORS, bandColumnStep } from '@/lib/waveformBands'
+import { BAND_LANE_ALPHAS, BAND_LANE_COLORS, threeBandClipFill } from '@/lib/waveformBands'
 import {
   waveformColumnUp,
   waveformColumnDown,
+  waveformColumnUpLinear,
+  waveformColumnDownLinear,
   visibleColumnRange,
   createWaveformRunMerger
 } from './waveformColumn'
@@ -206,20 +208,6 @@ export function createClipRenderer(ctx: ClipRendererContext) {
   }
 
   function pushWaveQuad(x0: number, y0: number, x1: number, y1: number): void {
-    pushWaveStrip(x0, y0, x1, y0, y1, y1)
-  }
-
-  /** Append one quad spanning `[x0, x1]` whose top and bottom edges may slant:
-   *  corners (x0, yTop0) → (x1, yTop1) → (x1, yBot1) → (x0, yBot0). Equal
-   *  heights degenerate to the axis-aligned rect of `pushWaveQuad`. */
-  function pushWaveStrip(
-    x0: number,
-    yTop0: number,
-    x1: number,
-    yTop1: number,
-    yBot0: number,
-    yBot1: number
-  ): void {
     const needFloats = (waveVerts + 4) * 2
     if (needFloats > waveXY.length) {
       let len = waveXY.length
@@ -238,13 +226,13 @@ export function createClipRenderer(ctx: ClipRendererContext) {
     const base = waveVerts
     let p = waveVerts * 2
     waveXY[p++] = x0
-    waveXY[p++] = yTop0
+    waveXY[p++] = y0
     waveXY[p++] = x1
-    waveXY[p++] = yTop1
+    waveXY[p++] = y0
     waveXY[p++] = x1
-    waveXY[p++] = yBot1
+    waveXY[p++] = y1
     waveXY[p++] = x0
-    waveXY[p] = yBot0
+    waveXY[p] = y1
     waveVerts += 4
     let q = waveIndices
     waveIdx[q++] = base
@@ -337,8 +325,43 @@ export function createClipRenderer(ctx: ClipRendererContext) {
     const innerH = rowHeight - padding * 2
     const midY = innerY + innerH / 2
 
-    // Unresolved clips render muted with a red warning border.
-    const fillColour = clip.unresolved ? 0x3f3f46 : palette.fill // zinc-700 vs palette
+    // Stereo mode needs per-channel peaks and enough height for two lanes;
+    // three-band needs the source's band lanes. Resolved before the block draw
+    // because a three-band clip paints a different (darkened) fill.
+    const channelSourceItem =
+      libItem?.kind === 'clip'
+        ? libItem.derivedFrom?.sourceItemId
+          ? library.byId[libItem.derivedFrom.sourceItemId]
+          : undefined
+        : libItem
+    const channelEntry = channelSourceItem
+      ? library.channelPeaksByItemId[channelSourceItem.id]
+      : undefined
+    const wantStereo =
+      ui.waveformDisplayMode === 'stereo' &&
+      !!channelEntry &&
+      channelEntry.channels.length === 2 &&
+      innerH >= MIN_STEREO_LANE_HEIGHT * 2
+    // Three-band mode overlays the frequency envelopes at one centre, so unlike
+    // stereo it needs no minimum row height. Unresolved clips keep the muted
+    // summary palette, and any source without band lanes falls back to it.
+    const bandEntry = channelSourceItem
+      ? library.bandPeaksByItemId[channelSourceItem.id]
+      : undefined
+    const wantThreeBand =
+      !clip.unresolved &&
+      ui.waveformDisplayMode === 'threeBand' &&
+      !!bandEntry &&
+      bandEntry.bands.length === BAND_LANE_COLORS.length
+
+    // Unresolved clips render muted with a red warning border. Three-band clips
+    // darken/desaturate the palette fill: the opaque band lanes need a neutral
+    // background or the bass lane drowns in it (borders/headers keep identity).
+    const fillColour = clip.unresolved
+      ? 0x3f3f46 // zinc-700 vs palette
+      : wantThreeBand
+        ? threeBandClipFill(palette.fill)
+        : palette.fill
     const borderColour = clip.unresolved ? 0xef4444 : palette.border // red-500 vs palette
     const waveColour = clip.unresolved ? 0x71717a : palette.wave // zinc-500 vs palette
     const fillAlpha = clip.unresolved ? 0.5 : 0.85
@@ -389,48 +412,21 @@ export function createClipRenderer(ctx: ClipRendererContext) {
       peaks = baseLibPeaks
       peaksPerSecond = baseLibPps ?? PEAKS_PER_SECOND
     }
-    // Stereo mode needs per-channel peaks and enough height for two lanes.
-    const channelSourceItem =
-      libItem?.kind === 'clip'
-        ? libItem.derivedFrom?.sourceItemId
-          ? library.byId[libItem.derivedFrom.sourceItemId]
-          : undefined
-        : libItem
-    const channelEntry = channelSourceItem
-      ? library.channelPeaksByItemId[channelSourceItem.id]
-      : undefined
-    const wantStereo =
-      ui.waveformDisplayMode === 'stereo' &&
-      !!channelEntry &&
-      channelEntry.channels.length === 2 &&
-      innerH >= MIN_STEREO_LANE_HEIGHT * 2
-    // Three-band mode overlays the frequency envelopes at one centre, so unlike
-    // stereo it needs no minimum row height. Unresolved clips keep the muted
-    // summary palette, and any source without band lanes falls back to it.
-    const bandEntry = channelSourceItem
-      ? library.bandPeaksByItemId[channelSourceItem.id]
-      : undefined
-    const wantThreeBand =
-      !clip.unresolved &&
-      ui.waveformDisplayMode === 'threeBand' &&
-      !!bandEntry &&
-      bandEntry.bands.length === BAND_LANE_COLORS.length
 
     // Build one lane's bars into the shared Mesh vertex buffer. Returns true when
     // at least one column produced geometry; the caller then uploads it as a
-    // tinted Mesh via `flushWaveMesh`. `columnStep` decimates the lane to wider
-    // columns (each aggregating `columnStep` pixels' worth of peaks) AND draws
-    // them as a connected envelope strip — consecutive columns join with slanted
-    // quads so a hit's attack/decay reads as a smooth ramp instead of a
-    // staircase of flat bars (the three-band envelope look). The default step
-    // of 1 keeps the summary/stereo per-pixel bars bit-identical to before.
+    // tinted Mesh via `flushWaveMesh`. `bandMode` renders a three-band lane:
+    // linear amplitude (the shared gamma curve lifts each band's noise floor and
+    // flattens transient contrast on overlaid lanes) and no 1px baseline (a
+    // silent band must not paint a hairline over the bands behind it). The
+    // default keeps the summary/stereo path bit-identical to `main`.
     const drawLane = (
       lanePeaks: Float32Array,
       lanePps: number,
       laneMidY: number,
       laneHalf: number,
       columnGain?: (px: number) => number,
-      columnStep = 1
+      bandMode = false
     ): boolean => {
       resetWaveBuilder()
       const lanePeakCount = lanePeaks.length / 2
@@ -452,9 +448,7 @@ export function createClipRenderer(ctx: ClipRendererContext) {
       // Merge consecutive columns with identical top/bottom into one wider rect.
       // At high zoom many adjacent pixels read the same peak (and, with no volume
       // envelope, the same gain), collapsing to a single quad — pixel-identical
-      // output, fewer triangles per rebuild. Columns are contiguous (the loop
-      // advances exactly `columnStep` per push), so a run's next boundary is
-      // always the previous coarse bar's right edge.
+      // output, fewer triangles per rebuild.
       const merger = createWaveformRunMerger((sx, ex, yt, yb) => {
         pushWaveQuad(absX + sx, yt, absX + ex, yb)
         ++emittedRects
@@ -462,45 +456,31 @@ export function createClipRenderer(ctx: ClipRendererContext) {
       // Only emit columns inside the horizontal draw band; columns outside the
       // viewport (+overscan) are never visible, so building them is pure waste.
       const { from: pxFrom, to: pxTo } = visibleColumnRange(absX, w, worldLeft, worldRight)
-      const smooth = columnStep > 1
-      // Pending coarse column of the strip path: held until the next column
-      // joins it with a slanted quad, or a gap/loop end closes it as a rect.
-      let stripPx = -1
-      let stripTop = 0
-      let stripBot = 0
-      const closeStrip = (endPx: number): void => {
-        if (stripPx < 0) return
-        pushWaveQuad(stripPx, stripTop, endPx, stripBot)
-        stripPx = -1
-      }
-      let lastColumn = -1
-      for (let px = pxFrom; px < pxTo; px += columnStep) {
-        lastColumn = px
+      for (let px = pxFrom; px < pxTo; px++) {
         // Reversed clips read the source window back-to-front; the volume
         // envelope below stays oriented to clip-time, so only the peak read
-        // is mirrored here. Min/max aggregation is order-independent, so the
-        // stepped window spans the same source range in either direction.
-        const srcPx = reversed ? w - px - columnStep : px
+        // is mirrored here.
+        const srcPx = reversed ? w - 1 - px : px
         const columnStartPeak = exactStartPeak + srcPx * bucketsPerPixel
-        const columnEndPeak = columnStartPeak + columnStep * bucketsPerPixel
         // A window can overhang the head of the source (a grid slide that ran off the
         // start); those columns have no audio, so leave them silent rather than smearing
         // the file's first peak across them.
-        if (columnEndPeak <= 0) {
-          if (smooth) closeStrip(px)
-          else merger.breakRun(px)
+        if (columnStartPeak + bucketsPerPixel <= 0) {
+          merger.breakRun(px)
           continue
         }
         const startIdx = Math.max(0, Math.floor(columnStartPeak))
         if (startIdx >= lanePeakCount) {
           // Out-of-data column: close the current run so it never spans the gap.
-          if (smooth) closeStrip(px)
-          else merger.breakRun(px)
+          merger.breakRun(px)
           if (reversed) continue
           break
         }
         // Always read at least one peak per pixel when zoomed in.
-        const endIdx = Math.min(lanePeakCount, Math.max(startIdx + 1, Math.ceil(columnEndPeak)))
+        const endIdx = Math.min(
+          lanePeakCount,
+          Math.max(startIdx + 1, Math.ceil(columnStartPeak + bucketsPerPixel))
+        )
 
         let min = 0
         let max = 0
@@ -514,35 +494,22 @@ export function createClipRenderer(ctx: ClipRendererContext) {
         // Apply per-column envelope gain so waveform height follows clip volume.
         // Scalar excursion helpers avoid allocating a {up,down} object per
         // column (~20k/redraw) — that GC churn was the main per-rebuild jitter.
-        // The gain callback samples at `px + 0.5`; offset by the half-step so a
-        // coarse column reads its centre (a no-op at the default step of 1).
-        const colGain = columnGain ? columnGain(px + (columnStep - 1) * 0.5) : 1
-        const yTop = laneMidY - waveformColumnUp(max, laneHalf, colGain)
-        const rawBot = laneMidY + waveformColumnDown(min, laneHalf, colGain)
+        const colGain = columnGain ? columnGain(px) : 1
+        const yTop = laneMidY - (bandMode ? waveformColumnUpLinear(max, laneHalf, colGain) : waveformColumnUp(max, laneHalf, colGain))
+        const rawBot = laneMidY + (bandMode ? waveformColumnDownLinear(min, laneHalf, colGain) : waveformColumnDown(min, laneHalf, colGain))
         // Equivalent pixel coverage to a 1px stroked vertical line, with a 1px
-        // minimum so silent columns stay visible.
-        const yBot = rawBot < yTop + 1 ? yTop + 1 : rawBot
-        if (smooth) {
-          if (stripPx >= 0) {
-            pushWaveStrip(absX + stripPx, stripTop, absX + px, yTop, stripBot, yBot)
-            ++emittedRects
-          }
-          stripPx = px
-          stripTop = yTop
-          stripBot = yBot
-        } else {
-          merger.push(px, yTop, yBot)
-        }
+        // minimum so silent columns stay visible — summary/stereo only. A silent
+        // band column collapses to zero height and paints nothing.
+        const yBot = bandMode
+          ? Math.max(rawBot, yTop)
+          : rawBot < yTop + 1
+            ? yTop + 1
+            : rawBot
+        merger.push(px, yTop, yBot)
         didDraw = true
         ++drawnColumns
       }
-      if (smooth) {
-        // Close the pending column as its own rect; the strips already tile
-        // everything up to its left edge.
-        closeStrip(stripPx >= 0 ? Math.min(pxTo, stripPx + columnStep) : pxTo)
-      } else {
-        merger.finish(lastColumn >= 0 ? Math.min(pxTo, lastColumn + columnStep) : pxTo)
-      }
+      merger.finish(pxTo)
       frameColumns += drawnColumns
       frameRects += emittedRects
       if (drawnColumns > 0) ++frameLanes
@@ -558,16 +525,12 @@ export function createClipRenderer(ctx: ClipRendererContext) {
         : undefined
 
     if (wantThreeBand && bandEntry) {
-      // Bands share the summary's centre and vertical scale, drawn low → mid →
-      // high so each lighter envelope sits over the darker one (the low band
-      // semi-transparent so it blends behind the others). Each band picks its
-      // own LOD layer (they share the source's bucket grid, so the picked
-      // levels agree) and maps columns through the same source-time mapping as
-      // the summary, keeping trims/splits/reversal identical across modes —
-      // but decimated to a coarse grain, since the bands are loudness shapes
-      // rather than sample detail.
+      // Bands share the summary's centre, vertical scale, one-pixel columns and
+      // LOD selection, drawn low → mid → high so each lighter envelope sits
+      // over the darker one. Only the excursion curve, colours and alpha differ
+      // from the summary lane; source-time mapping (and therefore trims,
+      // splits, reversals, warps and drags) is identical across modes.
       const drawPxPerSrcSec = pxPerSecond.value / warpRatio
-      const bandStep = bandColumnStep(drawPxPerSrcSec)
       for (let b = 0; b < BAND_LANE_COLORS.length; b++) {
         let lanePeaks = bandEntry.bands[b]!
         let lanePps = bandEntry.peaksPerSecond
@@ -579,7 +542,7 @@ export function createClipRenderer(ctx: ClipRendererContext) {
             lanePps = picked.peaksPerSecond
           }
         }
-        if (drawLane(lanePeaks, lanePps, midY, innerH / 2 - 2, volumeColumnGain, bandStep)) {
+        if (drawLane(lanePeaks, lanePps, midY, innerH / 2 - 2, volumeColumnGain, true)) {
           flushWaveMesh(BAND_LANE_COLORS[b]!, BAND_LANE_ALPHAS[b]!)
         }
       }

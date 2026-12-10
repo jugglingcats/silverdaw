@@ -21,9 +21,11 @@ import {
   createWaveformRunMerger,
   sampleInterpolatedPeak,
   waveformColumnDown,
-  waveformColumnUp
+  waveformColumnUp,
+  waveformColumnDownLinear,
+  waveformColumnUpLinear
 } from '@/lib/timeline/waveformColumn'
-import { BAND_LANE_ALPHAS, BAND_LANE_COLORS, bandColumnStep } from '@/lib/waveformBands'
+import { BAND_LANE_ALPHAS, BAND_LANE_COLORS } from '@/lib/waveformBands'
 import type { createWaveMeshBuilder } from '@/lib/clipEditor/clipEditorWaveMesh'
 import type { LibraryItem } from '@/stores/libraryStore'
 import type { ClipEditorWaveformDeps, SceneGeometry } from './clipEditorWaveformTypes'
@@ -173,11 +175,10 @@ export function createClipEditorWaveformPasses(ctx: ClipEditorWaveformPassCtx) {
     const reversed = deps.draftReversed()
 
     if (wantThreeBand) {
-      // Bands share the summary's centre and vertical scale, drawn low → mid →
-      // high so each lighter envelope sits over the darker one (the low band
-      // semi-transparent so it blends behind the others), decimated to a
-      // coarse grain — the bands are loudness shapes, not sample detail.
-      const bandStep = bandColumnStep(canvasPxPerSourceSec)
+      // Bands share the summary's centre, vertical scale and one-pixel columns,
+      // drawn low → mid → high so each lighter envelope sits over the darker
+      // one. Only the excursion curve, colours and alpha differ from the
+      // summary lane.
       for (let b = 0; b < BAND_LANE_COLORS.length; b++) {
         let lanePeaks: Float32Array
         let lanePps: number
@@ -204,8 +205,8 @@ export function createClipEditorWaveformPasses(ctx: ClipEditorWaveformPassCtx) {
           reversed,
           sourceTotal,
           BAND_LANE_COLORS[b]!,
-          bandStep,
-          BAND_LANE_ALPHAS[b]!
+          BAND_LANE_ALPHAS[b]!,
+          true
         )
       }
     } else if (wantStereo) {
@@ -244,8 +245,8 @@ export function createClipEditorWaveformPasses(ctx: ClipEditorWaveformPassCtx) {
     reversed: boolean,
     sourceTotal: number,
     tint: number = COL_WAVE,
-    columnStep = 1,
-    alpha = 1
+    alpha = 1,
+    bandMode = false
   ): void {
     const pairs = Math.floor(lanePeaks.length / 2)
     if (pairs <= 0 || g.worldPxPerMs <= 0) return
@@ -262,31 +263,12 @@ export function createClipEditorWaveformPasses(ctx: ClipEditorWaveformPassCtx) {
     const peaksPerPx = useRate ? (lanePps * msPerWorldPx) / 1000 : Number.POSITIVE_INFINITY
     const interpolate = useRate && peaksPerPx > 0 && peaksPerPx < 1
     const merger = createWaveformRunMerger((sx, ex, yt, yb) => meshBuilder.pushQuad(sx, yt, ex, yb))
-    // Coarse columns (columnStep > 1) draw as a CONNECTED envelope strip:
-    // consecutive columns join with slanted quads so a hit's attack/decay reads
-    // as a smooth ramp instead of a staircase of flat bars. The default
-    // single-pixel path keeps the run-merged bars below.
-    const smooth = columnStep > 1
-    let stripPx = -1
-    let stripTop = 0
-    let stripBot = 0
-    const closeStrip = (endPx: number): void => {
-      if (stripPx < 0) return
-      meshBuilder.pushQuad(stripPx, stripTop, endPx, stripBot)
-      stripPx = -1
-    }
 
-    // Columns are contiguous (the loop advances exactly `columnStep` per push),
-    // so a run's next boundary is always the previous column's right edge.
-    let lastColumn = -1
-    for (let px = from; px < to; px += columnStep) {
-      lastColumn = px
+    for (let px = from; px < to; px++) {
       // Map the column's pixel span to a source-ms span so the aggregation
       // window matches the timeline; reversed clips read the window back-to-front.
       const edgeA = reversed ? g.viewEnd - px * msPerWorldPx : g.viewIn + px * msPerWorldPx
-      const edgeB = reversed
-        ? g.viewEnd - (px + columnStep) * msPerWorldPx
-        : g.viewIn + (px + columnStep) * msPerWorldPx
+      const edgeB = reversed ? g.viewEnd - (px + 1) * msPerWorldPx : g.viewIn + (px + 1) * msPerWorldPx
       const loMs = Math.min(edgeA, edgeB)
       const hiMs = Math.max(edgeA, edgeB)
 
@@ -297,8 +279,7 @@ export function createClipEditorWaveformPasses(ctx: ClipEditorWaveformPassCtx) {
         const centreMs = (loMs + hiMs) / 2
         const fidx = (centreMs / 1000) * lanePps
         if (fidx < -1 || fidx > pairs) {
-          if (smooth) closeStrip(px)
-          else merger.breakRun(px)
+          merger.breakRun(px)
           continue
         }
         sampleInterpolatedPeak(lanePeaks, pairs, fidx, interpolatedPeak)
@@ -316,8 +297,7 @@ export function createClipEditorWaveformPasses(ctx: ClipEditorWaveformPassCtx) {
           endIdx = Math.min(pairs, startIdx + 1)
         }
         if (startIdx >= pairs) {
-          if (smooth) closeStrip(px)
-          else merger.breakRun(px)
+          merger.breakRun(px)
           continue
         }
         for (let i = startIdx; i < endIdx; i++) {
@@ -327,27 +307,16 @@ export function createClipEditorWaveformPasses(ctx: ClipEditorWaveformPassCtx) {
           if (hi > max) max = hi
         }
       }
-      const yTop = laneMidY - waveformColumnUp(max, laneHalf, 1)
-      const rawBot = laneMidY + waveformColumnDown(min, laneHalf, 1)
-      const yBot = rawBot < yTop + 1 ? yTop + 1 : rawBot
-      if (smooth) {
-        if (stripPx >= 0) meshBuilder.pushStrip(stripPx, stripTop, px, yTop, stripBot, yBot)
-        stripPx = px
-        stripTop = yTop
-        stripBot = yBot
-      } else {
-        merger.push(px, yTop, yBot)
-      }
+      const up = bandMode ? waveformColumnUpLinear(max, laneHalf, 1) : waveformColumnUp(max, laneHalf, 1)
+      const down = bandMode ? waveformColumnDownLinear(min, laneHalf, 1) : waveformColumnDown(min, laneHalf, 1)
+      const yTop = laneMidY - up
+      const rawBot = laneMidY + down
+      // 1px baseline keeps silent columns visible for summary/stereo; a silent
+      // band column collapses to zero height and paints nothing.
+      const yBot = bandMode ? Math.max(rawBot, yTop) : rawBot < yTop + 1 ? yTop + 1 : rawBot
+      merger.push(px, yTop, yBot)
     }
-    if (smooth) {
-      // Close the pending column as its own rect; the strips already tile
-      // everything up to its left edge.
-      closeStrip(stripPx >= 0 ? Math.min(to, stripPx + columnStep) : to)
-    } else {
-      // Close the final column at its own width rather than the viewport edge;
-      // at the default step of 1 this is exactly the old `finish(to)`.
-      merger.finish(lastColumn >= 0 ? Math.min(to, lastColumn + columnStep) : to)
-    }
+    merger.finish(to)
     meshBuilder.flush(layer, tint, alpha)
   }
 

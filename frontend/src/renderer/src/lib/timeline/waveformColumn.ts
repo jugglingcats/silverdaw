@@ -80,6 +80,31 @@ export function waveformColumnDown(minPeak: number, laneHalf: number, gain: numb
   return Math.min(laneHalf, waveformAmplitudeToHeight(Math.max(0, -minPeak) * g) * laneHalf)
 }
 
+/**
+ * Linear amplitude scaling for the three-band lanes: the excursion is the
+ * amplitude itself, not the perceptual curve. The shared
+ * {@link WAVEFORM_GAMMA} boosts weak material (0.01 → 0.1 of the lane), which
+ * lifts each band's noise floor and squashes the contrast between a transient
+ * and the bands behind it — on overlaid frequency lanes that reads as mud, so
+ * band lanes draw linearly. `gain` behaves exactly as in
+ * {@link waveformColumnUp} (envelope multiplier, clamped excursion); NaN or
+ * non-positive peaks produce zero excursion so a silent band never draws.
+ */
+export function waveformColumnUpLinear(maxPeak: number, laneHalf: number, gain: number): number {
+  const g = gain > 0 ? gain : 0
+  const amplitude = Math.max(0, maxPeak) * g
+  if (!(amplitude > 0)) return 0
+  return Math.min(laneHalf, amplitude * laneHalf)
+}
+
+/** Downward counterpart of {@link waveformColumnUpLinear}. */
+export function waveformColumnDownLinear(minPeak: number, laneHalf: number, gain: number): number {
+  const g = gain > 0 ? gain : 0
+  const amplitude = Math.max(0, -minPeak) * g
+  if (!(amplitude > 0)) return 0
+  return Math.min(laneHalf, amplitude * laneHalf)
+}
+
 export function waveformColumnExcursion(
   minPeak: number,
   maxPeak: number,

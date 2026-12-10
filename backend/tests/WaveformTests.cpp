@@ -235,9 +235,13 @@ void testMonoLaneLayoutAndShortFiles()
         requireNear(result.peaks[i], reference[i], 1.0e-6, "mono summary lane changed");
     requireBandLanesMatchReference(result, samples, sampleRate, 1, "mono band lanes must match the full-buffer filter");
 
-    // A file shorter than one bucket still yields one finite, valid bucket.
+    // A file shorter than one bucket still yields one finite, valid bucket —
+    // and its band lanes must still equal the full-buffer filter: the chunked
+    // padding reflects sample indices once, while the full-buffer filter
+    // reflects per pass, and the two need not agree on extremely short inputs.
     const auto tiny = dir.getChildFile("tiny.wav");
-    writeWav(tiny, {std::vector<float>(10, 0.25F)}, sampleRate);
+    const std::vector<float> tinySamples(10, 0.25F);
+    writeWav(tiny, {tinySamples}, sampleRate);
     const auto tinyResult = waveform::computePeaks(tiny, formats(), waveform::kDefaultPeaksPerSecond);
     require(tinyResult.laneCount == expectedLaneCount(1), "tiny mono file must carry 4 lanes");
     require(tinyResult.bucketsPerLane() == 1, "tiny file must produce a single bucket");
@@ -245,6 +249,19 @@ void testMonoLaneLayoutAndShortFiles()
     for (const float v : tinyResult.peaks)
         require(std::isfinite(v), "tiny file peaks must be finite");
     requireNear(tinyResult.peaks[1], 0.25F, 1.0e-6, "tiny file max must survive");
+    requireBandLanesMatchReference(tinyResult, tinySamples, sampleRate, 1,
+                                   "tiny file band lanes must match the full-buffer filter");
+
+    // A file shorter than the low-pass kernel but longer than one bucket: the
+    // reflected-extension equivalence is most fragile exactly here.
+    const auto shortFile = dir.getChildFile("short.wav");
+    std::vector<float> shortSamples(static_cast<std::size_t>(80));
+    for (int i = 0; i < 80; ++i)
+        shortSamples[static_cast<std::size_t>(i)] = 0.4F * std::sin(static_cast<float>(i) * 0.11F);
+    writeWav(shortFile, {shortSamples}, sampleRate);
+    const auto shortResult = waveform::computePeaks(shortFile, formats(), waveform::kDefaultPeaksPerSecond);
+    requireBandLanesMatchReference(shortResult, shortSamples, sampleRate, 1,
+                                   "sub-kernel-length file band lanes must match the full-buffer filter");
 }
 
 void testChunkedFilteringMatchesAtBoundariesAndEndpoints()

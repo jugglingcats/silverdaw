@@ -3,6 +3,8 @@ import {
   waveformColumnExcursion,
   waveformColumnUp,
   waveformColumnDown,
+  waveformColumnUpLinear,
+  waveformColumnDownLinear,
   visibleColumnRange,
   createWaveformRunMerger,
   sampleInterpolatedPeak
@@ -73,6 +75,38 @@ describe('waveformColumnExcursion', () => {
       expect(waveformColumnUp(max, half, gain)).toBe(obj.up)
       expect(waveformColumnDown(min, half, gain)).toBe(obj.down)
     }
+  })
+})
+
+describe('linear band excursion', () => {
+  it('draws amplitude itself, not the perceptual curve', () => {
+    // The gamma curve lifts 0.125 to ~0.35 of the lane; linear scaling must not.
+    expect(waveformColumnUpLinear(0.125, 40, 1)).toBeCloseTo(0.125 * 40)
+    expect(waveformColumnDownLinear(-0.125, 40, 1)).toBeCloseTo(0.125 * 40)
+  })
+
+  it('fixes full scale at the lane half-height and silence flat', () => {
+    expect(waveformColumnUpLinear(1, 30, 1)).toBe(30)
+    expect(waveformColumnUpLinear(0, 30, 4)).toBe(0)
+    expect(waveformColumnDownLinear(-1, 30, 1)).toBe(30)
+    expect(waveformColumnDownLinear(0, 30, 4)).toBe(0)
+  })
+
+  it('applies the envelope gain and clamps boosts to the lane', () => {
+    expect(waveformColumnUpLinear(0.5, 40, 0.5)).toBeCloseTo(0.25 * 40)
+    expect(waveformColumnUpLinear(0.5, 40, 4)).toBe(40)
+    expect(waveformColumnDownLinear(-0.5, 40, 4)).toBe(40)
+  })
+
+  it('collapses to zero excursion at zero or negative gain', () => {
+    expect(waveformColumnUpLinear(0.5, 40, 0)).toBe(0)
+    expect(waveformColumnUpLinear(0.5, 40, -2)).toBe(0)
+    expect(waveformColumnDownLinear(-0.5, 40, 0)).toBe(0)
+  })
+
+  it('treats NaN peaks as silence so a corrupt lane draws nothing', () => {
+    expect(waveformColumnUpLinear(Number.NaN, 40, 1)).toBe(0)
+    expect(waveformColumnDownLinear(Number.NaN, 40, 1)).toBe(0)
   })
 })
 

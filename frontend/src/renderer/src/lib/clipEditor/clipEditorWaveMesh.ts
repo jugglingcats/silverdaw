@@ -27,19 +27,6 @@ export interface WaveMeshBuilder {
   /** Append one axis-aligned quad spanning `[x0,x1] × [y0,y1]`. */
   pushQuad: (x0: number, y0: number, x1: number, y1: number) => void
   /**
-   * Append one quad spanning `[x0,x1]` whose top/bottom edges may slant —
-   * corners (x0, yTop0) → (x1, yTop1) → (x1, yBot1) → (x0, yBot0). Equal
-   * heights degenerate to the axis-aligned rect of `pushQuad`.
-   */
-  pushStrip: (
-    x0: number,
-    yTop0: number,
-    x1: number,
-    yTop1: number,
-    yBot0: number,
-    yBot1: number
-  ) => void
-  /**
    * Upload the accumulated quads as a tinted Mesh added to `layer`, reusing its
    * pooled shell and geometry resources. Returns false when there is nothing to
    * draw or Pixi is not ready.
@@ -76,17 +63,6 @@ export function createWaveMeshBuilder(ctors: WaveMeshCtors): WaveMeshBuilder {
   }
 
   function pushQuad(x0: number, y0: number, x1: number, y1: number): void {
-    pushStrip(x0, y0, x1, y0, y1, y1)
-  }
-
-  function pushStrip(
-    x0: number,
-    yTop0: number,
-    x1: number,
-    yTop1: number,
-    yBot0: number,
-    yBot1: number
-  ): void {
     const needFloats = (verts + 4) * 2
     if (needFloats > xy.length) {
       let len = xy.length
@@ -105,13 +81,13 @@ export function createWaveMeshBuilder(ctors: WaveMeshCtors): WaveMeshBuilder {
     const base = verts
     let p = verts * 2
     xy[p++] = x0
-    xy[p++] = yTop0
+    xy[p++] = y0
     xy[p++] = x1
-    xy[p++] = yTop1
+    xy[p++] = y0
     xy[p++] = x1
-    xy[p++] = yBot1
+    xy[p++] = y1
     xy[p++] = x0
-    xy[p] = yBot0
+    xy[p] = y1
     verts += 4
     let q = indices
     idx[q++] = base
@@ -161,5 +137,5 @@ export function createWaveMeshBuilder(ctors: WaveMeshCtors): WaveMeshBuilder {
     return true
   }
 
-  return { beginFrame, reset, pushQuad, pushStrip, flush, dropPool }
+  return { beginFrame, reset, pushQuad, flush, dropPool }
 }

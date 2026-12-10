@@ -19,13 +19,14 @@ constexpr int kChunkSamples = 1 << 15; // 32 768 core samples per disk read
 constexpr int kBandFilterPasses = 2;
 constexpr int kMaxLanes = kStereoLaneCount;
 
-// Reflect `index` about [0, n) exactly as `centredBoxcarPass`'s sampleAt does,
-// so the chunked band filters match the full-buffer filter at file endpoints.
-int reflectIndex(int index, int n)
+// Reflect a file index about [0, n) exactly as `centredBoxcarPass`'s sampleAt
+// does — a single mirror, then clamp — resolved in 64 bits because long files
+// can exceed the 32-bit sample-index range.
+juce::int64 reflectedFileIndex(juce::int64 index, juce::int64 n)
 {
     if (index < 0) index = -index;
     if (index >= n) index = 2 * (n - 1) - index;
-    return std::clamp(index, 0, n - 1);
+    return std::clamp<juce::int64>(index, 0, n - 1);
 }
 
 // One centred boxcar pass: out[i] = mean(in[base + i - half .. base + i + half])
@@ -48,21 +49,41 @@ void boxcarPassOffset(const float* in, float* out, int outLen, int base, int hal
     for (int i = 0; i < outLen; ++i)
     {
         out[i] = static_cast<float>(sum * norm);
-        sum -= in[base + i - half];
-        sum += in[base + i + half + 1];
+        // Slide the window only while a following output exists: the update for
+        // the LAST output would read one sample beyond the window the caller
+        // guarantees (and past the allocation). Same values in the same order
+        // for every valid output either way.
+        if (i + 1 < outLen)
+        {
+            sum -= in[base + i - half];
+            sum += in[base + i + half + 1];
+        }
     }
 }
 
-// Two-pass centred low-pass over the padded chunk, writing the core's filtered
-// values compactly into `out`. Pass one covers the core plus one kernel radius
-// on each side (indexed in padded coordinates) so pass two — which needs the
-// same span of pass-one output — stays inside valid data everywhere.
-void filterBand(const float* padded, float* passScratch, float* out, int coreStart, int coreLen, int half)
+// Two-pass centred low-pass reproducing the full-buffer `zeroPhaseLowPass`
+// exactly, writing the core's filtered values compactly into `out`.
+//
+// Pass one reads the chunk's mirrored sample padding: with the padding holding
+// x[reflected(file index)], its values equal the full-buffer pass one at the
+// corresponding file index. Pass two must then index ITS input (the pass-one
+// values) with the same reflected extension — the full-buffer filter reflects
+// the pass-one index, which on files shorter than the kernel is NOT the same
+// as filtering one pre-padded extension twice. So the pass-two input window is
+// assembled explicitly from reflected file positions before the final pass.
+void filterBand(const float* padded, float* passScratch, float* pass2Scratch, float* out,
+                juce::int64 readPos, juce::int64 totalSamples, int coreLen, int half, int context)
 {
-    const int aStart = coreStart - half;
     const int aLen = coreLen + 2 * half;
-    boxcarPassOffset(padded, passScratch, aLen, aStart, half);
-    boxcarPassOffset(passScratch, out, coreLen, half, half);
+    boxcarPassOffset(padded, passScratch, aLen, context - half, half);
+    for (int j = 0; j < aLen; ++j)
+    {
+        const auto source = reflectedFileIndex(readPos - half + j, totalSamples);
+        // passScratch holds pass one at file index (readPos - half + j), and a
+        // file index s maps to scratch position s - readPos + half.
+        pass2Scratch[j] = passScratch[static_cast<int>(source - readPos) + half];
+    }
+    boxcarPassOffset(pass2Scratch, out, coreLen, half, half);
 }
 } // namespace
 
@@ -120,13 +141,15 @@ PeaksResult computePeaks(const juce::File& file, juce::AudioFormatManager& forma
     juce::AudioBuffer<float> buffer(numChannels, kChunkSamples + 2 * context);
 
     // Chunk scratch, sized once: the mono downmix of the overlapping read, its
-    // mirrored extension fed to the filters, one cascade pass per band filter,
-    // and the two filtered core outputs.
+    // mirrored extension fed to the filters, one cascade pass per band filter
+    // plus that pass's reflected pass-two input, and the two filtered core
+    // outputs.
     const int windowCapacity = kChunkSamples + 2 * context;
     const int scratchCapacity = kChunkSamples + 2 * maxHalf;
     std::vector<float> mono(windowCapacity);
     std::vector<float> padded(windowCapacity);
     std::vector<float> passScratch(scratchCapacity);
+    std::vector<float> pass2Scratch(scratchCapacity);
     std::vector<float> lowOut(kChunkSamples);
     std::vector<float> belowHighOut(kChunkSamples);
 
@@ -187,19 +210,21 @@ PeaksResult computePeaks(const juce::File& file, juce::AudioFormatManager& forma
         // Mirror the read window out to the filters' full context so the
         // padding matches the reflected extension the full-buffer filter uses.
         // Reflected indices are resolved in FILE coordinates (about the real
-        // endpoints), then mapped back into the read window.
-        const int padStartFile = static_cast<int>(readPos) - context;
+        // endpoints) in 64 bits — long files can exceed the 32-bit range —
+        // then mapped back into the read window, where every valid source
+        // index lands inside [0, readLen) and the array access stays bounded.
+        const juce::int64 padStartFile = readPos - context;
         const int paddedLen = coreLen + 2 * context;
-        const int totalInt = static_cast<int>(totalSamples);
-        const int readStartInt = static_cast<int>(readStart);
         for (int j = 0; j < paddedLen; ++j)
         {
-            padded[static_cast<std::size_t>(j)] =
-                mono[static_cast<std::size_t>(reflectIndex(padStartFile + j, totalInt) - readStartInt)];
+            const auto source = reflectedFileIndex(padStartFile + j, totalSamples);
+            padded[static_cast<std::size_t>(j)] = mono[static_cast<std::size_t>(source - readStart)];
         }
 
-        filterBand(padded.data(), passScratch.data(), lowOut.data(), context, coreLen, halfLow);
-        filterBand(padded.data(), passScratch.data(), belowHighOut.data(), context, coreLen, halfHigh);
+        filterBand(padded.data(), passScratch.data(), pass2Scratch.data(), lowOut.data(), readPos,
+                   totalSamples, coreLen, halfLow, context);
+        filterBand(padded.data(), passScratch.data(), pass2Scratch.data(), belowHighOut.data(), readPos,
+                   totalSamples, coreLen, halfHigh, context);
 
         for (int i = 0; i < coreLen; ++i)
         {

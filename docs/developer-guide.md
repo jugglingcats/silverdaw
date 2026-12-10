@@ -2157,11 +2157,12 @@ The renderer keeps the per-channel peaks in a session-only
 `bandPeaksByItemId` map (keyed by the source item id, each with its own LOD
 pyramid). The **Waveform display** preference (Preferences ▸ General) chooses
 between *Single waveform* (summary), *Left and right* (stacked L/R lanes for
-stereo sources, the default) and *Three-band (frequency)* (overlaid
-low/mid/high envelopes, decimated to coarse ~40 ms grains whose peaks join
-into smooth attack/decay ramps, with the low band semi-transparent so it
-blends behind the lighter bands); the choice is persisted to
-`preferences.json` and
+stereo sources, the default) and *Three-band (frequency)* (the low/mid/high
+envelopes overlaid at one centre, drawn with the same per-pixel columns and
+LOD selection as the other modes but with linear amplitude — the shared
+perceptual curve would lift each band's noise floor — opaque, in low → mid →
+high order, and with no baseline hairline for a silent band); the choice is
+persisted to `preferences.json` and
 applied to the timeline and the Clip Editor. Mono sources, rows too short to
 fit two readable lanes, and any source whose band lanes have not arrived (live
 recordings, in-flight loads) fall back to the single summary lane. On the
