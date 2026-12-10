@@ -162,11 +162,22 @@ export interface EditorHiResPeaks {
   peaks: Float32Array
   /** Per-channel high-res peaks `[left, right]`; empty for mono. */
   channels: Float32Array[]
+  /** Frequency-band high-res peaks `[low, mid, high]`; empty when absent. */
+  bands: Float32Array[]
 }
 
 /** Per-library-item stereo peaks plus per-channel LOD pyramids. */
 export interface ItemChannelPeaks {
   channels: Float32Array[]
+  lod: import('@/lib/peaksLod').PeaksLodLayer[][]
+  peaksPerSecond: number
+}
+
+/** Per-library-item frequency-band peaks (low / mid / high) plus per-band LOD
+ *  pyramids. Kept outside `LibraryItem` alongside the stereo entry so summary
+ *  paths stay untouched. */
+export interface ItemBandPeaks {
+  bands: Float32Array[]
   lod: import('@/lib/peaksLod').PeaksLodLayer[][]
   peaksPerSecond: number
 }
@@ -185,4 +196,7 @@ export interface LibraryState {
   editorHiResPeaks: EditorHiResPeaks | null
   /** Stereo peak data kept outside `LibraryItem` so summary paths stay untouched. */
   channelPeaksByItemId: Record<string, ItemChannelPeaks>
+  /** Frequency-band peak data (three-band display), same ownership rules as the
+   *  stereo entry: one entry per source item, shared by all clips of the source. */
+  bandPeaksByItemId: Record<string, ItemBandPeaks>
 }

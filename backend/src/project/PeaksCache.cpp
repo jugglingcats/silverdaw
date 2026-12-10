@@ -13,7 +13,8 @@ namespace
 
 // Versioned fixed offsets avoid struct-padding mismatches being read as valid cache data.
 constexpr std::uint32_t kCacheMagic = 0x53445057U; // 'SDPW' little-endian
-constexpr std::uint32_t kCacheVersion = 2U;
+// 3: frequency-band lanes added (stereo = summary,L,R,low,mid,high; other = summary,low,mid,high).
+constexpr std::uint32_t kCacheVersion = 3U;
 
 constexpr int kOffMagic = 0;
 constexpr int kOffVersion = 4;
@@ -23,7 +24,7 @@ constexpr int kOffLaneCount = 16;
 constexpr int kOffSampleRate = 20; // f64
 constexpr int kHeaderSize = 28;
 
-// Defensive upper bound on stored lanes (mono summary = 1, stereo = 3).
+// Defensive upper bound on stored lanes (summary = 1, stereo = 3, + bands = 4/6).
 constexpr std::uint32_t kMaxLaneCount = 8U;
 
 struct TemporaryFileCleanup

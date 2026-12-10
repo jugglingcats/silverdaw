@@ -2,6 +2,21 @@
 
 ## 1.14.0 (Unreleased)
 
+### Added
+
+- A **Three-band (frequency)** waveform display preference overlays the low,
+  mid and high frequency envelopes of each clip in the timeline and Clip
+  Editor, so bass, body and transient content are visible at a glance.
+  Frequency lanes are generated with the existing waveform scan and cached
+  automatically; clips fall back to the summary waveform while band data is
+  unavailable.
+
+### Changed
+
+- Waveform peak caches now also store frequency-band lanes, so the first load
+  of any audio regenerates its cache once (about twice the size for stereo
+  files); cold scans take roughly twice as long as before.
+
 ### Fixed
 
 - Dragging a group of clips wider than the visible timeline no longer scrolls

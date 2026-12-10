@@ -238,7 +238,9 @@ export const useUiStore = defineStore('ui', {
             ? saved.skipButtonTarget
             : DEFAULTS.skipButtonTarget
         this.waveformDisplayMode =
-          saved.waveformDisplayMode === 'stereo' || saved.waveformDisplayMode === 'summary'
+          saved.waveformDisplayMode === 'stereo' ||
+          saved.waveformDisplayMode === 'summary' ||
+          saved.waveformDisplayMode === 'threeBand'
             ? saved.waveformDisplayMode
             : DEFAULTS.waveformDisplayMode
         this.libraryPanelCollapsed =

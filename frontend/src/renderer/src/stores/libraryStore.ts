@@ -30,6 +30,7 @@ export type {
   EditorHiResPeaks,
   ImportEntry,
   ImportStage,
+  ItemBandPeaks,
   ItemChannelPeaks,
   LibraryItem,
   LibraryItemGridSnapshot,
@@ -71,7 +72,8 @@ export const useLibraryStore = defineStore('library', {
     imports: [],
     currentDragItemId: null,
     editorHiResPeaks: null,
-    channelPeaksByItemId: {}
+    channelPeaksByItemId: {},
+    bandPeaksByItemId: {}
   }),
 
   getters: {
@@ -123,6 +125,7 @@ export const useLibraryStore = defineStore('library', {
       this.items = []
       this.imports = []
       this.channelPeaksByItemId = {}
+      this.bandPeaksByItemId = {}
       this.editorHiResPeaks = null
       log.info('library', 'cleared')
     },
@@ -689,6 +692,7 @@ export const useLibraryStore = defineStore('library', {
           captureForCleanup(child)
           this.items.splice(i, 1)
           delete this.channelPeaksByItemId[child.id]
+          delete this.bandPeaksByItemId[child.id]
           sendBridge('LIBRARY_REMOVE', nonUndoable ? { itemId: child.id, cleanup: true } : { itemId: child.id })
           log.info('library', `removeItem id=${child.id} (cascade)`)
         }
@@ -708,6 +712,7 @@ export const useLibraryStore = defineStore('library', {
         revokeItemCoverArt(removed)
       }
       delete this.channelPeaksByItemId[itemId]
+      delete this.bandPeaksByItemId[itemId]
       sendBridge('LIBRARY_REMOVE', nonUndoable ? { itemId, cleanup: true } : { itemId })
       log.info('library', `removeItem id=${itemId}`)
       // After all splices the remaining items are the orphan-reference baseline.

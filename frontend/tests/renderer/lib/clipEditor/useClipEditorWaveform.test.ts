@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
 import { useClipEditorWaveform, type ClipEditorWaveformDeps } from '@/lib/clipEditor/useClipEditorWaveform'
-import type { EditorHiResPeaks, ItemChannelPeaks, LibraryItem } from '@/stores/libraryStore'
+import type { EditorHiResPeaks, ItemBandPeaks, ItemChannelPeaks, LibraryItem } from '@/stores/libraryStore'
 
 const sendMock = vi.hoisted(() => vi.fn())
 
@@ -53,6 +53,7 @@ function makeWaveform(h: Harness): ReturnType<typeof useClipEditorWaveform> {
     sliceMarkers: () => [],
     editorHiResPeaks: () => h.hiRes.value,
     channelPeaksByItemId: () => ({}) as Record<string, ItemChannelPeaks>,
+    bandPeaksByItemId: () => ({}) as Record<string, ItemBandPeaks>,
     waveformDisplayMode: () => 'summary',
     waveformStereoLanes: ref(false),
     canvasCssWidth: ref(0)
@@ -101,7 +102,8 @@ describe('useClipEditorWaveform — hi-res peaks request', () => {
       peaksPerSecond: 2000,
       sampleRate: 44_100,
       peaks: new Float32Array(),
-      channels: []
+      channels: [],
+      bands: []
     }
     makeWaveform(h).ensureEditorHiResPeaks()
     expect(sendMock).not.toHaveBeenCalled()

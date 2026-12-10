@@ -3,10 +3,12 @@
 import type { Ref } from 'vue'
 import type {
   EditorHiResPeaks,
+  ItemBandPeaks,
   ItemChannelPeaks,
   LibraryItem
 } from '@/stores/libraryStore'
 import type { ClipEnvelopePoint } from '@shared/bridge-protocol'
+import type { WaveformDisplayMode } from '@shared/types'
 import type { SourceBeatGrid } from '@/lib/clip/sourceBeatGrid'
 
 export interface ClipEditorWaveformDeps {
@@ -48,7 +50,9 @@ export interface ClipEditorWaveformDeps {
   sliceMarkers: () => readonly number[]
   editorHiResPeaks: () => EditorHiResPeaks | null
   channelPeaksByItemId: () => Record<string, ItemChannelPeaks>
-  waveformDisplayMode: () => 'summary' | 'stereo'
+  /** Frequency-band peaks (low / mid / high) keyed by source item id. */
+  bandPeaksByItemId: () => Record<string, ItemBandPeaks>
+  waveformDisplayMode: () => WaveformDisplayMode
   /** Last-rendered lane layout, used by pointer hit testing. */
   waveformStereoLanes: Ref<boolean>
   /** CSS-pixel canvas width, kept in sync with the renderer for viewport maths. */

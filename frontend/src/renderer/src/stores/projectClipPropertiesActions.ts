@@ -113,7 +113,8 @@ export const clipPropertiesActions = {
       peaks: Float32Array,
       sampleRate: number,
       peaksPerSecond?: number,
-      channels?: Float32Array[]
+      channels?: Float32Array[],
+      bands?: Float32Array[]
     ): void {
       const clip = this.clips[clipId]
       if (!clip) return
@@ -135,6 +136,8 @@ export const clipPropertiesActions = {
         // Empty channel lanes clear stale stereo peaks for summary-only sources.
         if (typeof peaksPerSecond === 'number' && peaksPerSecond > 0) {
           lib.setItemChannelPeaks(item.id, channels ?? [], peaksPerSecond)
+          // Empty band lanes clear stale frequency peaks the same way.
+          lib.setItemBandPeaks(item.id, bands ?? [], peaksPerSecond)
         }
       }
       log.debug('project', `setClipPeaks id=${clipId} peaks=${peaks.length / 2} sr=${sampleRate} pps=${clip.peaksPerSecond ?? 'undef'}`)

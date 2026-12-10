@@ -2130,27 +2130,42 @@ renderer memory only while the dialog is open. The cache key is a 64-bit hash of
 `(filePath | mtime | size | requestedPeaksPerSecond)` — any change to the file
 or requested resolution invalidates the entry automatically.
 
-The peaks are stored **channel-major in lanes**. A stereo (exactly two-channel)
-source stores three lanes — `[summary, left, right]` (`laneCount = 3`) — where
-lane 0 is the same mono `sum-then-min/max` summary used by the single-waveform
-display, byte-for-byte. Mono and >2-channel sources store the summary lane only
-(`laneCount = 1`). The on-disk format is a **28-byte header** (magic, version,
+The peaks are stored **lane-major**. Lane 0 is always the mono `sum-then-min/max`
+summary used by the single-waveform display, byte-for-byte. A stereo (exactly
+two-channel) source stores six lanes — `[summary, left, right, low, mid, high]`
+(`laneCount = 6`) — and mono / >2-channel sources store four —
+`[summary, low, mid, high]` (`laneCount = 4`). The three frequency lanes are
+overlapping band envelopes produced during the same scan by the shared
+zero-phase low-pass (`zeroPhaseLowPass`, 180 Hz / 4 kHz nominal crossovers,
+reused from beat detection's percussive emphasis): `low` is the filtered
+signal, `mid` the difference between the two low-passes, `high` the remainder,
+so the bands sum back to the summary sample-for-sample. Caches written before
+the band lanes carry a lower format version and regenerate on their next load;
+they are never reinterpreted as frequency data. The
+on-disk format is a **28-byte header** (magic, version,
 requested peaksPerSecond, peakCount *(buckets per lane)*, laneCount, sampleRate)
 followed by `peakCount × laneCount × 2 × float32` little-endian peak values.
-Versioned so a future format change is detected as a miss rather than a
-corrupted read; the same layout is what the renderer reads via the
-`peaks:readCacheFile` IPC and the shared `parsePeaksCacheBuffer` parser, which
-returns the summary plus (for stereo) the per-channel arrays.
+Versioned (version 3 since the band lanes were added) so a format change is
+detected as a miss — old entries regenerate through the normal cache-miss path
+— rather than a corrupted read; the same layout is what the renderer reads via
+the `peaks:readCacheFile` IPC and the shared `parsePeaksCacheBuffer` parser,
+which returns the summary plus (where present) the per-channel and per-band
+arrays.
 
 The renderer keeps the per-channel peaks in a session-only
-`libraryStore.channelPeaksByItemId` map (keyed by the source item id,
-each with its own LOD pyramid). The **Waveform display** preference
-(Preferences ▸ General) chooses between *Single waveform* (summary) and *Left
-and right* (stacked L/R lanes for stereo sources, the default); the
-choice is persisted to `preferences.json` and applied to the timeline, the Clip
-Editor, the Scratch Editor and both Record Audio waveforms. Mono
-sources, and rows too short to fit two readable lanes, always fall back to the
-single summary lane. On the timeline, stereo lanes also reflect the track's
+`libraryStore.channelPeaksByItemId` map and the band peaks in the parallel
+`bandPeaksByItemId` map (keyed by the source item id, each with its own LOD
+pyramid). The **Waveform display** preference (Preferences ▸ General) chooses
+between *Single waveform* (summary), *Left and right* (stacked L/R lanes for
+stereo sources, the default) and *Three-band (frequency)* (overlaid
+low/mid/high envelopes, decimated to coarse ~40 ms grains whose peaks join
+into smooth attack/decay ramps, with the low band semi-transparent so it
+blends behind the lighter bands); the choice is persisted to
+`preferences.json` and
+applied to the timeline and the Clip Editor. Mono sources, rows too short to
+fit two readable lanes, and any source whose band lanes have not arrived (live
+recordings, in-flight loads) fall back to the single summary lane. On the
+timeline, stereo lanes also reflect the track's
 **pan**: each channel's lane height and opacity scale with its normalised
 equal-power pan gain, so a hard-panned channel collapses to a faint near-flat
 lane while the other stays full — a centred track leaves both lanes full.

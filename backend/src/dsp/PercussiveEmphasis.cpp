@@ -5,26 +5,21 @@
 
 namespace silverdaw
 {
+
+int zeroPhaseLowPassKernelLength(double sampleRate, double cutoffHz)
+{
+    if (cutoffHz <= 0.0 || sampleRate <= 0.0)
+        return 1;
+
+    int length = static_cast<int>(std::lround(0.44 * sampleRate / cutoffHz));
+    length = std::max(length, 1);
+    if (length % 2 == 0)
+        ++length;
+    return length;
+}
+
 namespace
 {
-    /** Kernel length whose centred moving average has roughly the requested
-        cutoff. A boxcar of length N first nulls at sampleRate/N. Forced odd so
-        the kernel is symmetric about a single centre sample and the delay is
-        exactly zero rather than a half-sample. Note the cascade of two passes
-        attenuates faster than one, so the true -3 dB corner sits below the
-        nominal figure; the constants name the intent, not a measured corner. */
-    int boxcarLengthForCutoff(double sampleRate, double cutoffHz)
-    {
-        if (cutoffHz <= 0.0 || sampleRate <= 0.0)
-            return 1;
-
-        int length = static_cast<int>(std::lround(0.44 * sampleRate / cutoffHz));
-        length = std::max(length, 1);
-        if (length % 2 == 0)
-            ++length;
-        return length;
-    }
-
     /** One centred boxcar pass over a REFLECTED extension of the input.
         Reflection matters for correctness, not tidiness: simply shrinking the
         window at the edges would make the operator time-varying there, so its
@@ -74,7 +69,7 @@ std::vector<float> zeroPhaseLowPass(const std::vector<float>& in, double sampleR
     if (in.empty() || passes < 1)
         return current;
 
-    const int length = boxcarLengthForCutoff(sampleRate, cutoffHz);
+    const int length = zeroPhaseLowPassKernelLength(sampleRate, cutoffHz);
     if (length <= 1)
         return current;
 
@@ -92,7 +87,7 @@ std::vector<float> emphasisePercussiveContent(const std::vector<float>& mono, do
     if (sampleRate <= 0.0)
         return mono;
 
-    const int lowLength = boxcarLengthForCutoff(sampleRate, kPercussiveLowBandHz);
+    const int lowLength = zeroPhaseLowPassKernelLength(sampleRate, kPercussiveLowBandHz);
     // Too short to filter meaningfully: returned unaltered rather than reduced
     // to near-silence by a window spanning the whole signal.
     if (mono.size() < static_cast<size_t>(lowLength) * 4)

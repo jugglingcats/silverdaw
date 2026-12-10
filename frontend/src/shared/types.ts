@@ -172,7 +172,10 @@ export interface FileBrowserIndexProgress {
   listed: boolean
 }
 
-export type WaveformDisplayMode = 'summary' | 'stereo'
+/** Clip waveform display. `threeBand` overlaps low/mid/high frequency-band
+ *  envelopes at one centre; it falls back to the summary whenever band data is
+ *  unavailable (e.g. while loading or for live recordings). */
+export type WaveformDisplayMode = 'summary' | 'stereo' | 'threeBand'
 export type SkipButtonTarget = 'timelineEnds' | 'markers'
 
 // Developer diagnostics are sampled at startup when logging, backend env, and DevTools are wired.

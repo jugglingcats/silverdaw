@@ -1297,6 +1297,13 @@ describe('projectStore', () => {
       [new Float32Array([-0.6, 0.6]), new Float32Array([-0.4, 0.4])],
       500
     )
+    // Band lanes are part of the completeness contract: without them a paste
+    // would trigger a peaks request so three-band display has data.
+    library.setItemBandPeaks(
+      'lib-copy',
+      [new Float32Array([-0.2, 0.2]), new Float32Array([-0.3, 0.3]), new Float32Array([-0.1, 0.1])],
+      500
+    )
     const sourceClipId = project.addClipToTrack(
       sourceTrackId,
       {

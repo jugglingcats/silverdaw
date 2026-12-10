@@ -1155,8 +1155,8 @@ type-checked list of every currently-defined envelope.
 { "type": "CLIP_ADDED", "payload": { "trackId": "t1", "clipId": "c1", "libraryItemId": "l1", "ok": true } }
 { "type": "LIBRARY_ITEM_ANALYSIS", "payload": { "itemId": "l1", "bpm": 124.37, "beats": [0.487, 0.972], "beatAnchorSec": 0.487, "variableTempo": false, "playbackFilePath": "..." } }
 { "type": "LIBRARY_ITEM_ATTRIBUTION", "payload": { "itemId": "l1", "attribution": { "recordingId": "media-1", "fileName": "Song.wav" } } }
-{ "type": "WAVEFORM_READY", "payload": { "clipId": "c1", "cachePath": "C:/Users/.../Silverdaw/peaks/<hash>.peaks", "peakCount": 158310, "peaksPerSecond": 501.13, "sampleRate": 44100, "laneCount": 3 } }
-{ "type": "CLIP_EDITOR_PEAKS_READY", "payload": { "libraryItemId": "l1", "cachePath": "C:/Users/.../Silverdaw/peaks/<hash>.peaks", "peakCount": 633240, "peaksPerSecond": 2004.54, "sampleRate": 44100, "laneCount": 3 } }
+{ "type": "WAVEFORM_READY", "payload": { "clipId": "c1", "cachePath": "C:/Users/.../Silverdaw/peaks/<hash>.peaks", "peakCount": 158310, "peaksPerSecond": 501.13, "sampleRate": 44100, "laneCount": 6 } }
+{ "type": "CLIP_EDITOR_PEAKS_READY", "payload": { "libraryItemId": "l1", "cachePath": "C:/Users/.../Silverdaw/peaks/<hash>.peaks", "peakCount": 633240, "peaksPerSecond": 2004.54, "sampleRate": 44100, "laneCount": 6 } }
 { "type": "PROJECT_SAVED", "payload": { "filePath": "...", "ok": true } }
 { "type": "PROJECT_DIRTY", "payload": { "dirty": true } }
 ```
@@ -1177,9 +1177,10 @@ for the cached peak array. This can differ slightly from the requested nominal
 rate (for example 500 peaks/sec) because waveform buckets contain a whole
 number of source samples. The renderer uses the reported rate for timeline
 waveform indexing so transients stay aligned with beat markers over long clips.
-They also carry `laneCount`: stereo sources cache three channel-major lanes
-(`[summary, left, right]`, `laneCount = 3`); mono / >2-channel sources cache the
-summary lane only (`laneCount = 1`). The **Waveform display** preference selects
+They also carry `laneCount`: stereo sources cache six lane-major lanes
+(`[summary, left, right, low, mid, high]`, `laneCount = 6`); mono / >2-channel
+sources cache four (`[summary, low, mid, high]`, `laneCount = 4`). The
+**Waveform display** preference selects
 whether the renderer draws the single summary lane or the stacked L/R lanes.
 
 ### Responsibility split

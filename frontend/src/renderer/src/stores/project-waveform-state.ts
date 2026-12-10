@@ -31,20 +31,55 @@ export function clipHasCompleteWaveformData(
     return false
   }
 
-  const needsStereo = expected ? expected.laneCount === 3 : clip.channelCount === 2
-  if (expected && expected.laneCount !== 1 && expected.laneCount !== 3) return false
-  if (!needsStereo) return true
+  // Lane layout: 1 = summary only, 3 = + L/R, 4 = + low/mid/high bands,
+  // 6 = + both. Old lane counts are never reinterpreted as frequency data.
+  const laneCount = expected?.laneCount
+  if (
+    expected &&
+    laneCount !== 1 &&
+    laneCount !== 3 &&
+    laneCount !== 4 &&
+    laneCount !== 6
+  ) {
+    return false
+  }
+  const needsStereo = laneCount === 3 || laneCount === 6 || (expected === undefined && clip.channelCount === 2)
+  // Bands are required for reuse: without them three-band display would fall
+  // back to the summary indefinitely, so let a (cache-hit) peaks request fill
+  // the entry instead of declaring the state complete early.
+  const needsBands = laneCount === 4 || laneCount === 6 || expected === undefined
+  if (!needsStereo && !needsBands) return true
 
   const sourcePath = filePathKey(clip.filePath)
   return library.items.some((item) => {
     if (filePathKey(item.filePath) !== sourcePath) return false
-    const channelEntry = library.channelPeaksByItemId[item.id]
-    return (
-      channelEntry !== undefined &&
-      peakRatesMatch(channelEntry.peaksPerSecond, clipPeaksPerSecond) &&
-      channelEntry.channels.length === 2 &&
-      channelEntry.channels.every((channel) => channel.length === clip.peaks.length)
-    )
+    if (needsStereo) {
+      const channelEntry = library.channelPeaksByItemId[item.id]
+      if (
+        !(
+          channelEntry !== undefined &&
+          peakRatesMatch(channelEntry.peaksPerSecond, clipPeaksPerSecond) &&
+          channelEntry.channels.length === 2 &&
+          channelEntry.channels.every((channel) => channel.length === clip.peaks.length)
+        )
+      ) {
+        return false
+      }
+    }
+    if (needsBands) {
+      const bandEntry = library.bandPeaksByItemId[item.id]
+      if (
+        !(
+          bandEntry !== undefined &&
+          peakRatesMatch(bandEntry.peaksPerSecond, clipPeaksPerSecond) &&
+          bandEntry.bands.length === 3 &&
+          bandEntry.bands.every((band) => band.length === clip.peaks.length)
+        )
+      ) {
+        return false
+      }
+    }
+    return true
   })
 }
 

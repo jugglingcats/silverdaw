@@ -17,7 +17,7 @@
 import { log } from '@/lib/log'
 import { revokeItemCoverArt } from './libraryItemHelpers'
 import { filePathKey } from './projectHelpers'
-import type { ItemChannelPeaks, LibraryItem, LibraryState } from './libraryTypes'
+import type { ItemBandPeaks, ItemChannelPeaks, LibraryItem, LibraryState } from './libraryTypes'
 import type { PeaksLodLayer } from '@/lib/peaksLod'
 
 type SoftReplaceThis = LibraryState
@@ -29,6 +29,7 @@ interface CarriedItem {
   sampleRate: number
   peaksLod?: PeaksLodLayer[]
   channelPeaks?: ItemChannelPeaks
+  bandPeaks?: ItemBandPeaks
   /** Present only when the row had already resolved its tags. */
   metadata?: LibraryItem['metadata']
   coverArtUrl?: string
@@ -67,6 +68,7 @@ export const softReplaceActions = {
           sampleRate: item.sampleRate,
           peaksLod: hasPeaks ? item.peaksLod : undefined,
           channelPeaks: hasPeaks ? this.channelPeaksByItemId[item.id] : undefined,
+          bandPeaks: hasPeaks ? this.bandPeaksByItemId[item.id] : undefined,
           metadata: item.metadata,
           coverArtUrl: item.coverArtUrl,
           hasMedia
@@ -97,6 +99,7 @@ export const softReplaceActions = {
           if (item.sampleRate <= 0 && carried.sampleRate > 0) item.sampleRate = carried.sampleRate
           item.peaksLod = carried.peaksLod
           if (carried.channelPeaks) this.channelPeaksByItemId[item.id] = carried.channelPeaks
+          if (carried.bandPeaks) this.bandPeaksByItemId[item.id] = carried.bandPeaks
           ++peaksRestored
         }
         if (carried.hasMedia && item.metadata === undefined && item.coverArtUrl === undefined) {

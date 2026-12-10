@@ -71,6 +71,7 @@ constexpr DomainRegistrar kRegistrars[] = {
     {"PluginChain", addPluginChainTests},
     {"PluginLatency", addPluginLatencyTests},
     {"Recording", addRecordingTests},
+    {"Waveform", addWaveformTests},
 };
 
 // Structural validation of the assembled registry. Guards the failures that

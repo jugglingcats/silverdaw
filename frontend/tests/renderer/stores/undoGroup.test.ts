@@ -111,6 +111,7 @@ describe('compound clip actions are one undo group', () => {
 
   it('duplicateClip brackets CLIP_ADD + rename in a single group', () => {
     const project = useProjectStore()
+    const library = useLibraryStore()
     project.tracks = [
       {
         id: 't1',
@@ -129,6 +130,25 @@ describe('compound clip actions are one undo group', () => {
         peaksPerSecond: 500
       })
     }
+    // Complete waveform state (summary + band lanes) keeps the duplicate's
+    // CLIP_ADD from requesting peaks, so the group holds only add + rename.
+    library.addItem({
+      id: 'lib1',
+      kind: 'source',
+      filePath: 'C:\\x.wav',
+      fileName: 'x.wav',
+      durationMs: 1_000,
+      sampleRate: 48_000,
+      channelCount: 1,
+      peaks: new Float32Array([-0.5, 0.5]),
+      peaksPerSecond: 500,
+      fromSnapshot: true
+    })
+    library.setItemBandPeaks(
+      'lib1',
+      [new Float32Array([-0.2, 0.2]), new Float32Array([-0.3, 0.3]), new Float32Array([-0.1, 0.1])],
+      500
+    )
 
     const newId = project.duplicateClip('c1')
     expect(newId).toBe('new-clip-id')

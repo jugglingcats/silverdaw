@@ -881,6 +881,7 @@ if(SILVERDAW_BUILD_TESTS)
         tests/PluginChainTests.cpp
         tests/PluginLatencyTests.cpp
         tests/RecordingTests.cpp
+        tests/WaveformTests.cpp
         tests/AudioEngineTests.cpp
         tests/FxDspTests.cpp
         tests/LoudnessTests.cpp

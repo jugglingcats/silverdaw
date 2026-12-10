@@ -11,7 +11,14 @@ namespace silverdaw::waveform
 // Keep in lockstep with renderer `PEAKS_PER_SECOND` so cached peaks splice cleanly.
 constexpr int kDefaultPeaksPerSecond = 500;
 
-// Flat channel-major peaks; lane 0 is always the mono summary for legacy compatibility.
+// Lane policy, mirrored by the `.peaks` cache and the renderer's parser: lane 0
+// is always the mono summary for legacy compatibility. Stereo files store L/R
+// in lanes 1-2 and the frequency-band envelopes (low, mid, high) in lanes 3-5;
+// every other channel count stores the bands in lanes 1-3.
+constexpr int kStereoLaneCount = 6;
+constexpr int kNonStereoLaneCount = 4;
+
+// Flat lane-major peaks; lane 0 is always the mono summary for legacy compatibility.
 struct PeaksResult
 {
     std::vector<float> peaks;

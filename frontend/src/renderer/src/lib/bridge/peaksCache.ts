@@ -30,38 +30,43 @@ import type {
  * Cache-file binary layout (mirrors `backend/src/PeaksCache.cpp`):
  *
  *   bytes  0..3   u32 LE magic       — 0x53445057 ('SDPW')
- *   bytes  4..7   u32 LE version     — 2
+ *   bytes  4..7   u32 LE version     — 3
  *   bytes  8..11  u32 LE peaksPerSec
  *   bytes 12..15  u32 LE peakCount   — (min, max) pair count PER LANE
- *   bytes 16..19  u32 LE laneCount   — 1 (summary only) or 3 (summary + L/R)
+ *   bytes 16..19  u32 LE laneCount   — 1 (summary only), 3 (summary + L/R),
+ *                 4 (summary + low/mid/high) or 6 (summary + L/R + bands)
  *   bytes 20..27  f64 LE sampleRate
  *   bytes 28..    laneCount * peakCount * 2 * f32 LE peak values, laid out
- *                 channel-major: lane 0 (mono summary) in full, then lane 1
- *                 (left) and lane 2 (right) for stereo files.
+ *                 lane-major: lane 0 (mono summary) in full, then lane 1
+ *                 (left) and lane 2 (right) for stereo files, then the
+ *                 frequency-band lanes low / mid / high.
  */
 const PEAKS_FILE_MAGIC = 0x53445057
-const PEAKS_FILE_VERSION = 2
+const PEAKS_FILE_VERSION = 3
 const PEAKS_FILE_HEADER_SIZE = 28
 const PEAKS_MAX_LANES = 8
 
 export interface ParsedPeaksCache {
   /** Lane 0 — the mono summary. Existing draw/LOD code consumes this. */
   readonly summary: Float32Array
-  /** Per-channel lanes for stereo (index 0 = left, 1 = right); empty for mono. */
+  /** Per-channel lanes for stereo (index 0 = left, 1 = right); empty otherwise. */
   readonly channels: Float32Array[]
+  /** Frequency-band lanes [low, mid, high]; empty when the file predates them
+   *  or carries fewer lanes than the band layouts require. */
+  readonly bands: Float32Array[]
   readonly laneCount: number
 }
 
 /**
  * Parse + validate a `.peaks` cache buffer read from disk. Returns null
- * (with a warning) on any malformation so callers can simply bail. Each
- * Canonical one- and three-lane files return views into the renderer-owned IPC
- * buffer, avoiding multi-megabyte main-thread copies. Non-canonical or padded
- * files copy the used lanes so unused bytes are not retained.
+ * (with a warning) on any malformation so callers can simply bail.
+ * Canonical lane layouts return views into the renderer-owned IPC buffer,
+ * avoiding multi-megabyte main-thread copies. Non-canonical or padded files
+ * copy the used lanes so unused bytes are not retained.
  *
- * Shared by all three peaks-cache consumers (`WAVEFORM_READY`,
- * `SAMPLE_SAVED`, `CLIP_EDITOR_PEAKS_READY`) so the binary contract lives
- * in exactly one place.
+ * Shared by all peaks-cache consumers (`WAVEFORM_READY`, `SAMPLE_SAVED`,
+ * `CLIP_EDITOR_PEAKS_READY`, `SCRATCH_SOURCE_PEAKS_READY`,
+ * `RECORD_RECORDING_READY`) so the binary contract lives in exactly one place.
  */
 export function parsePeaksCacheBuffer(
   buffer: ArrayBuffer | null,
@@ -114,18 +119,27 @@ export function parsePeaksCacheBuffer(
   }
   const all = new Float32Array(buffer, PEAKS_FILE_HEADER_SIZE, totalFloats)
   const canRetainBuffer =
-    buffer.byteLength === expectedBytes && (laneCount === 1 || laneCount === 3)
+    buffer.byteLength === expectedBytes && (laneCount === 1 || laneCount === 3 || laneCount === 4 || laneCount === 6)
   const summaryView = all.subarray(0, floatsPerLane)
   const summary = canRetainBuffer ? summaryView : new Float32Array(summaryView)
-  const channels: Float32Array[] = []
-  // Only 3-lane (summary + L + R) files carry separable stereo channels.
-  if (laneCount === 3) {
-    const left = all.subarray(floatsPerLane, floatsPerLane * 2)
-    const right = all.subarray(floatsPerLane * 2, floatsPerLane * 3)
-    channels.push(canRetainBuffer ? left : new Float32Array(left))
-    channels.push(canRetainBuffer ? right : new Float32Array(right))
+  const lane = (index: number): Float32Array => {
+    const view = all.subarray(floatsPerLane * index, floatsPerLane * (index + 1))
+    return canRetainBuffer ? view : new Float32Array(view)
   }
-  return { summary, channels, laneCount }
+  const channels: Float32Array[] = []
+  // Only 3- and 6-lane files carry separable stereo channels; 4-lane files are
+  // mono/other with bands, never channels (old stereo data is not reinterpreted).
+  if (laneCount === 3 || laneCount === 6) {
+    channels.push(lane(1), lane(2))
+  }
+  // Band lanes: after L/R for stereo (6 lanes), straight after the summary
+  // otherwise (4 lanes).
+  const bands: Float32Array[] = []
+  const bandBase = laneCount === 6 ? 3 : laneCount === 4 ? 1 : -1
+  if (bandBase >= 0) {
+    for (let b = 0; b < 3; b++) bands.push(lane(bandBase + b))
+  }
+  return { summary, channels, bands, laneCount }
 }
 
 function alreadyHasWaveformData(payload: WaveformReadyPayload): boolean {
@@ -161,7 +175,8 @@ export async function loadPeaksFromCache(payload: WaveformReadyPayload): Promise
     parsed.summary,
     sampleRate,
     peaksPerSecond,
-    parsed.channels
+    parsed.channels,
+    parsed.bands
   )
   log.info(
     'bridge',
@@ -287,6 +302,9 @@ export async function applySampleSaved(payload: SampleSavedPayload): Promise<voi
     if (parsed && parsed.channels.length > 0) {
       library.setItemChannelPeaks(payload.itemId, parsed.channels, payload.peaksPerSecond)
     }
+    if (parsed && parsed.bands.length === 3 && payload.peaksPerSecond > 0) {
+      library.setItemBandPeaks(payload.itemId, parsed.bands, payload.peaksPerSecond)
+    }
     if (payload.audioType) {
       const item = library.byId[payload.itemId]
       if (item) item.audioType = payload.audioType
@@ -334,6 +352,9 @@ export async function applySampleSaved(payload: SampleSavedPayload): Promise<voi
   }
   if (parsed && parsed.channels.length > 0) {
     library.setItemChannelPeaks(payload.itemId, parsed.channels, payload.peaksPerSecond)
+  }
+  if (parsed && parsed.bands.length === 3 && payload.peaksPerSecond > 0) {
+    library.setItemBandPeaks(payload.itemId, parsed.bands, payload.peaksPerSecond)
   }
   // Classify the new sample. Only a MUSIC sample additionally inherits the musical grid
   // (tempo / key / beats) so it shows its grid and warps on drop — the lack of pitch +
@@ -418,7 +439,8 @@ export async function loadEditorPeaksFromCache(payload: {
     peaksPerSecond,
     sampleRate,
     peaks: parsed.summary,
-    channels: parsed.channels
+    channels: parsed.channels,
+    bands: parsed.bands
   })
   log.info(
     'bridge',

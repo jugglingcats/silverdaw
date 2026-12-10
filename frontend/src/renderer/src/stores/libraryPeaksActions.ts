@@ -71,6 +71,30 @@ export const peaksActions = {
       )
     },
 
+    /** Stores frequency-band peaks (low / mid / high) and per-band LOD; anything
+     *  else clears the entry so summary-only sources never render stale bands. */
+    setItemBandPeaks(itemId: string, bands: Float32Array[], peaksPerSecond: number): void {
+      if (!this.items.some((i) => i.id === itemId)) return
+      if (bands.length !== 3 || !(peaksPerSecond > 0)) {
+        delete this.bandPeaksByItemId[itemId]
+        return
+      }
+      // Same shape-dedupe as the stereo entry: every clip of a source delivers
+      // identical band lanes, so rebuild the shared pyramids only on a change.
+      const existing = this.bandPeaksByItemId[itemId]
+      if (
+        existing &&
+        existing.peaksPerSecond === peaksPerSecond &&
+        existing.bands.length === bands.length &&
+        existing.bands.every((band, i) => band.length === bands[i]?.length)
+      ) {
+        return
+      }
+      const lod = bands.map((band) => buildPeaksLodPyramid(band, peaksPerSecond))
+      this.bandPeaksByItemId[itemId] = { bands, lod, peaksPerSecond }
+      log.debug('library', `setItemBandPeaks id=${itemId} lanes=${bands.length} pps=${peaksPerSecond}`)
+    },
+
     /** `null` clears the multi-MB Clip Editor peaks payload for GC. */
     setEditorHiResPeaks(
       payload: {
@@ -79,6 +103,7 @@ export const peaksActions = {
         sampleRate: number
         peaks: Float32Array
         channels: Float32Array[]
+        bands: Float32Array[]
       } | null
     ): void {
       this.editorHiResPeaks = payload

@@ -733,6 +733,7 @@ export function useClipEditorController(
     sliceMarkers: () => sliceDraft.markers.value,
     editorHiResPeaks: () => library.editorHiResPeaks,
     channelPeaksByItemId: () => library.channelPeaksByItemId,
+    bandPeaksByItemId: () => library.bandPeaksByItemId,
     waveformDisplayMode: () => ui.waveformDisplayMode,
     waveformStereoLanes,
     canvasCssWidth

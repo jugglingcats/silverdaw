@@ -97,6 +97,7 @@ describe('sanitiseUiPrefs', () => {
     expect(sanitiseUiPrefs({ skipButtonTarget: 'markers' }, base).skipButtonTarget).toBe('markers')
     expect(sanitiseUiPrefs({ skipButtonTarget: 'bogus' }, base).skipButtonTarget).toBe('timelineEnds')
     expect(sanitiseUiPrefs({ waveformDisplayMode: 'stereo' }, base).waveformDisplayMode).toBe('stereo')
+    expect(sanitiseUiPrefs({ waveformDisplayMode: 'threeBand' }, base).waveformDisplayMode).toBe('threeBand')
     expect(sanitiseUiPrefs({ waveformDisplayMode: 'bogus' }, base).waveformDisplayMode).toBe('summary')
   })
 

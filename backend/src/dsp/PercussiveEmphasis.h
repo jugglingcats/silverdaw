@@ -67,4 +67,11 @@ std::vector<float> emphasisePercussiveContent(const std::vector<float>& mono, do
 std::vector<float> zeroPhaseLowPass(const std::vector<float>& in, double sampleRate, double cutoffHz,
                                     int passes = 2);
 
+/** Kernel length (odd, in samples) `zeroPhaseLowPass` uses at the given cutoff.
+    Exposed so a chunked consumer (the waveform band scan) can size its overlap
+    context from the filter's real window instead of duplicating the
+    cutoff-to-length rule: one pass reaches `length / 2` samples on each side,
+    so a cascade of `passes` passes reaches `passes * (length / 2)`. */
+int zeroPhaseLowPassKernelLength(double sampleRate, double cutoffHz);
+
 } // namespace silverdaw

@@ -16,7 +16,7 @@ function makePeaksCache(lanes: readonly number[][], trailingBytes = 0): ArrayBuf
   )
   const header = new DataView(buffer)
   header.setUint32(0, 0x53445057, true)
-  header.setUint32(4, 2, true)
+  header.setUint32(4, 3, true)
   header.setUint32(8, 500, true)
   header.setUint32(12, peakCount, true)
   header.setUint32(16, lanes.length, true)
@@ -44,6 +44,7 @@ describe('parsePeaksCacheBuffer', () => {
     expect(parsed?.channels).toHaveLength(2)
     expect(parsed?.channels[0]?.buffer).toBe(buffer)
     expect(parsed?.channels[1]?.buffer).toBe(buffer)
+    expect(parsed?.bands).toEqual([])
     expect(Array.from(parsed?.summary ?? [])).toEqual([-0.5, 0.5, -0.25, 0.25])
   })
 
@@ -54,6 +55,56 @@ describe('parsePeaksCacheBuffer', () => {
 
     expect(parsed?.summary.buffer).toBe(buffer)
     expect(parsed?.channels).toEqual([])
+    expect(parsed?.bands).toEqual([])
+  })
+
+  it('rejects pre-band version-2 caches so they regenerate', () => {
+    const buffer = makePeaksCache([[-0.5, 0.5]])
+    new DataView(buffer).setUint32(4, 2, true)
+
+    expect(parsePeaksCacheBuffer(buffer, 1, 'test')).toBeNull()
+  })
+
+  it('splits a 6-lane stereo cache into channels and ordered band lanes', () => {
+    const buffer = makePeaksCache([
+      [0.1, 0.2, 0.3, 0.4],
+      [0.5, 0.6, 0.7, 0.8],
+      [0.9, 1.0, 1.1, 1.2],
+      [-0.1, -0.2, -0.3, -0.4],
+      [-0.5, -0.6, -0.7, -0.8],
+      [-0.9, -1.0, -1.1, -1.2]
+    ])
+
+    const parsed = parsePeaksCacheBuffer(buffer, 2, 'test')
+
+    const lanes = (parsed?.bands ?? []).map((band) => Array.from(band))
+    expect(parsed?.channels).toHaveLength(2)
+    expect(parsed?.bands).toHaveLength(3)
+    // Float32 storage rounds the literals; compare via the same round trip.
+    expect(lanes[0]).toEqual(Array.from(new Float32Array([-0.1, -0.2, -0.3, -0.4])))
+    expect(lanes[1]).toEqual(Array.from(new Float32Array([-0.5, -0.6, -0.7, -0.8])))
+    expect(lanes[2]).toEqual(Array.from(new Float32Array([-0.9, -1.0, -1.1, -1.2])))
+    // Views stay zero-copy for the canonical lane layout.
+    expect(parsed?.bands[0]?.buffer).toBe(buffer)
+    expect(parsed?.summary.buffer).toBe(buffer)
+  })
+
+  it('splits a 4-lane non-stereo cache into bands after the summary', () => {
+    const buffer = makePeaksCache([
+      [0.1, 0.2],
+      [0.3, 0.4],
+      [0.5, 0.6],
+      [0.7, 0.8]
+    ])
+
+    const parsed = parsePeaksCacheBuffer(buffer, 1, 'test')
+
+    const lanes = (parsed?.bands ?? []).map((band) => Array.from(band))
+    expect(parsed?.channels).toEqual([])
+    expect(parsed?.bands).toHaveLength(3)
+    expect(lanes[0]).toEqual(Array.from(new Float32Array([0.3, 0.4])))
+    expect(lanes[1]).toEqual(Array.from(new Float32Array([0.5, 0.6])))
+    expect(lanes[2]).toEqual(Array.from(new Float32Array([0.7, 0.8])))
   })
 
   it('copies used data when the cache contains trailing bytes', () => {
@@ -169,6 +220,64 @@ describe('loadPeaksFromCache', () => {
 
     expect(readPeaksCacheFile).toHaveBeenCalledOnce()
     expect(useLibraryStore().channelPeaksByItemId['source-1']?.channels).toHaveLength(2)
+  })
+
+  it('stores band lanes on the source item for a 6-lane stereo cache', async () => {
+    seedClip()
+    const low = new Float32Array([-0.2, 0.2, -0.1, 0.1])
+    const mid = new Float32Array([-0.3, 0.3, -0.15, 0.15])
+    const high = new Float32Array([-0.4, 0.4, -0.2, 0.2])
+    readPeaksCacheFile.mockResolvedValue(makePeaksCache([
+      Array.from(summary),
+      Array.from(left),
+      Array.from(right),
+      Array.from(low),
+      Array.from(mid),
+      Array.from(high)
+    ]))
+
+    await loadPeaksFromCache({
+      clipId: 'clip-1',
+      cachePath: 'C:\\cache\\source.peaks',
+      peakCount: 2,
+      laneCount: 6,
+      peaksPerSecond: 500,
+      sampleRate: 48_000
+    })
+
+    const entry = useLibraryStore().bandPeaksByItemId['source-1']
+    expect(entry?.bands).toHaveLength(3)
+    expect(Array.from(entry?.bands[2] ?? [])).toEqual(Array.from(high))
+    expect(entry?.peaksPerSecond).toBe(500)
+    // Band lanes get LOD pyramids like the stereo entry.
+    expect(entry?.lod).toHaveLength(3)
+  })
+
+  it('treats reuse as incomplete until band lanes arrive', async () => {
+    const clip = seedClip()
+    useLibraryStore().setItemChannelPeaks('source-1', [left, right], 500)
+    // Summary + stereo lanes present, but no band entry yet: the renderer-side
+    // decode cannot produce bands, so a fresh clip must still request peaks.
+    expect(useLibraryStore().bandPeaksByItemId['source-1']).toBeUndefined()
+    readPeaksCacheFile.mockResolvedValue(makePeaksCache([
+      Array.from(summary),
+      Array.from(left),
+      Array.from(right),
+      [-0.2, 0.2, -0.1, 0.1],
+      [-0.3, 0.3, -0.15, 0.15],
+      [-0.4, 0.4, -0.2, 0.2]
+    ]))
+
+    await loadPeaksFromCache({
+      clipId: clip.id,
+      cachePath: 'C:\\cache\\source.peaks',
+      peakCount: 2,
+      laneCount: 6,
+      peaksPerSecond: 500,
+      sampleRate: 48_000
+    })
+
+    expect(useLibraryStore().bandPeaksByItemId['source-1']?.bands).toHaveLength(3)
   })
 
   it('shares one IPC buffer between concurrent clips of the same source', async () => {

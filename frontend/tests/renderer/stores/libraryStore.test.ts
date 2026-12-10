@@ -1489,16 +1489,19 @@ describe('libraryStore', () => {
       peaks: new Float32Array([0, 1])
     })
     library.setItemChannelPeaks(id, [new Float32Array([0, 1]), new Float32Array([0, 1])], 200)
+    library.setItemBandPeaks(id, [new Float32Array([0, 1]), new Float32Array([0, 1]), new Float32Array([0, 1])], 200)
     library.setEditorHiResPeaks({
       libraryItemId: id,
       peaksPerSecond: 200,
       sampleRate: 48_000,
       peaks: new Float32Array([0, 1]),
-      channels: []
+      channels: [],
+      bands: []
     })
 
     library.clear()
     expect(library.channelPeaksByItemId).toEqual({})
+    expect(library.bandPeaksByItemId).toEqual({})
     expect(library.editorHiResPeaks).toBeNull()
   })
 
