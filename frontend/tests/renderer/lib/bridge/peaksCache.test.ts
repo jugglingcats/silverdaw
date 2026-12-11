@@ -16,7 +16,7 @@ function makePeaksCache(lanes: readonly number[][], trailingBytes = 0): ArrayBuf
   )
   const header = new DataView(buffer)
   header.setUint32(0, 0x53445057, true)
-  header.setUint32(4, 3, true)
+  header.setUint32(4, 4, true)
   header.setUint32(8, 500, true)
   header.setUint32(12, peakCount, true)
   header.setUint32(16, lanes.length, true)
@@ -58,9 +58,10 @@ describe('parsePeaksCacheBuffer', () => {
     expect(parsed?.bands).toEqual([])
   })
 
-  it('rejects pre-band version-2 caches so they regenerate', () => {
+  it('rejects stale older-version caches so they regenerate', () => {
     const buffer = makePeaksCache([[-0.5, 0.5]])
-    new DataView(buffer).setUint32(4, 2, true)
+    // Version 3 predates the band-lane envelope representation.
+    new DataView(buffer).setUint32(4, 3, true)
 
     expect(parsePeaksCacheBuffer(buffer, 1, 'test')).toBeNull()
   })

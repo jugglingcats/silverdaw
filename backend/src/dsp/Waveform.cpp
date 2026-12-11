@@ -138,6 +138,15 @@ PeaksResult computePeaks(const juce::File& file, juce::AudioFormatManager& forma
 
     result.peaks.assign(static_cast<std::size_t>(peakCount) * 2U * static_cast<std::size_t>(laneCount), 0.0F);
 
+    // Band lanes hold a stylised peak envelope, not raw band extrema: each band
+    // is full-attack (the max() form reacts to a rise within one sample) with a
+    // shared exponential release. This hides the band's carrier oscillation and
+    // filter ripple so hits read as attack/decay shapes; sample units are kept
+    // (no normalisation). Decay to 36.8% of a peak takes this many seconds.
+    constexpr double kBandEnvelopeReleaseSeconds = 0.100;
+    const float bandReleaseCoeff =
+        static_cast<float>(std::exp(-1.0 / (reader->sampleRate * kBandEnvelopeReleaseSeconds)));
+
     juce::AudioBuffer<float> buffer(numChannels, kChunkSamples + 2 * context);
 
     // Chunk scratch, sized once: the mono downmix of the overlapping read, its
@@ -156,7 +165,8 @@ PeaksResult computePeaks(const juce::File& file, juce::AudioFormatManager& forma
     juce::int64 readPos = 0;
     int peakIndex = 0;
     int bucketCount = 0;
-    // Sentinels avoid a first-sample branch for every bucket.
+    // Sentinels avoid a first-sample branch for every bucket. Band lanes do not
+    // use these: they accumulate a per-bucket envelope maximum instead.
     const float inf = std::numeric_limits<float>::infinity();
     std::array<float, kMaxLanes> laneMin;
     std::array<float, kMaxLanes> laneMax;
@@ -165,6 +175,10 @@ PeaksResult computePeaks(const juce::File& file, juce::AudioFormatManager& forma
     const float invChannels = numChannels > 0 ? 1.0F / static_cast<float>(numChannels) : 1.0F;
     // Band lanes sit after summary (+ L/R for stereo).
     const int bandLaneBase = stereo ? 3 : 1;
+    // Follower state persists across chunks and buckets (initialised to zero
+    // once per file); the bucket maximum resets at every flush.
+    std::array<float, 3> bandEnvelope {};
+    std::array<float, 3> bucketPeak {};
 
     const auto flushBucket = [&]()
     {
@@ -175,8 +189,18 @@ PeaksResult computePeaks(const juce::File& file, juce::AudioFormatManager& forma
                 const auto base = (static_cast<std::size_t>(lane) * static_cast<std::size_t>(peakCount) +
                                    static_cast<std::size_t>(peakIndex)) *
                                   2U;
-                result.peaks[base] = laneMin[static_cast<std::size_t>(lane)];
-                result.peaks[base + 1U] = laneMax[static_cast<std::size_t>(lane)];
+                if (lane >= bandLaneBase)
+                {
+                    // Symmetric ±amplitude envelope pairs.
+                    const float peak = bucketPeak[static_cast<std::size_t>(lane - bandLaneBase)];
+                    result.peaks[base] = -peak;
+                    result.peaks[base + 1U] = peak;
+                }
+                else
+                {
+                    result.peaks[base] = laneMin[static_cast<std::size_t>(lane)];
+                    result.peaks[base + 1U] = laneMax[static_cast<std::size_t>(lane)];
+                }
             }
         }
     };
@@ -248,12 +272,16 @@ PeaksResult computePeaks(const juce::File& file, juce::AudioFormatManager& forma
                 }
             }
 
+            // Envelope follower per band, core samples only, in source order —
+            // the overlapping filter context never passes through it. Instant
+            // attack via max(); the release rides the previous state, which is
+            // carried across chunk and bucket boundaries untouched.
             const float bandValues[3] = {lowV, midV, highV};
             for (int b = 0; b < 3; ++b)
             {
-                const auto lane = static_cast<std::size_t>(bandLaneBase + b);
-                laneMin[lane] = std::min(bandValues[b], laneMin[lane]);
-                laneMax[lane] = std::max(bandValues[b], laneMax[lane]);
+                auto& env = bandEnvelope[static_cast<std::size_t>(b)];
+                env = std::max(std::abs(bandValues[b]), env * bandReleaseCoeff);
+                bucketPeak[static_cast<std::size_t>(b)] = std::max(bucketPeak[static_cast<std::size_t>(b)], env);
             }
 
             ++bucketCount;
@@ -264,6 +292,7 @@ PeaksResult computePeaks(const juce::File& file, juce::AudioFormatManager& forma
                 bucketCount = 0;
                 laneMin.fill(inf);
                 laneMax.fill(-inf);
+                bucketPeak.fill(0.0F);
             }
         }
 

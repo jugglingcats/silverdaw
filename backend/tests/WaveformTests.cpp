@@ -9,6 +9,7 @@
 #include "../src/dsp/Waveform.h"
 #include "../src/project/PeaksCache.h"
 
+#include <array>
 #include <cmath>
 #include <limits>
 #include <memory>
@@ -114,26 +115,61 @@ std::vector<float> referenceSummaryLanes(const std::vector<std::vector<float>>& 
     return peaks;
 }
 
+// Release constant of the band envelope — keep in lockstep with the backend's
+// `kBandEnvelopeReleaseSeconds` (Waveform.cpp).
+constexpr double kBandEnvelopeReleaseSeconds = 0.100;
+
 /** Reference band lanes [low, mid, high] (lane-major): the shared zero-phase
- *  low-passes applied to the WHOLE mono signal, aggregated with the same
- *  bucket rule. This is what the chunked scan inside computePeaks must
- *  reproduce bucket-for-bucket. */
+ *  low-passes applied to the WHOLE mono signal, then the peak envelope follower
+ *  (instant attack, shared exponential release) run once over all samples in
+ *  source order, writing symmetric ±amplitude pairs per bucket. This is what
+ *  the chunked scan inside computePeaks must reproduce bucket-for-bucket —
+ *  computed here independently of the generator's chunked code path. */
 std::vector<float> referenceBandLanes(const std::vector<float>& mono, double sampleRate, int samplesPerPeak)
 {
     const auto low = zeroPhaseLowPass(mono, sampleRate, kPercussiveLowBandHz);
     const auto belowHigh = zeroPhaseLowPass(mono, sampleRate, kPercussiveHighBandHz);
-    std::vector<float> mid(static_cast<std::size_t>(mono.size()));
-    std::vector<float> high(static_cast<std::size_t>(mono.size()));
+    const float releaseCoeff =
+        static_cast<float>(std::exp(-1.0 / (sampleRate * kBandEnvelopeReleaseSeconds)));
+    const auto bucketTotal = static_cast<std::size_t>((mono.size() + static_cast<std::size_t>(samplesPerPeak) - 1) /
+                                                     static_cast<std::size_t>(samplesPerPeak));
+    // Lane-major output, mirroring the payload layout: band b's bucket i pair
+    // lives at (b * bucketTotal + i) * 2.
+    std::vector<float> peaks(bucketTotal * 6U, 0.0F);
+    std::array<float, 3> envelope {};
+    std::array<float, 3> bucketPeak {};
+    int held = 0;
+    std::size_t bucketIndex = 0;
+    const auto flush = [&]
+    {
+        if (bucketIndex >= bucketTotal) return;
+        for (int b = 0; b < 3; ++b)
+        {
+            const auto base = (static_cast<std::size_t>(b) * bucketTotal + bucketIndex) * 2U;
+            const float peak = bucketPeak[static_cast<std::size_t>(b)];
+            peaks[base] = -peak;
+            peaks[base + 1U] = peak;
+        }
+        bucketPeak.fill(0.0F);
+        ++bucketIndex;
+    };
     for (std::size_t i = 0; i < mono.size(); ++i)
     {
-        mid[i] = belowHigh[i] - low[i];
-        high[i] = mono[i] - belowHigh[i];
+        const float bands[3] = {low[i], belowHigh[i] - low[i], mono[i] - belowHigh[i]};
+        for (int b = 0; b < 3; ++b)
+        {
+            envelope[static_cast<std::size_t>(b)] =
+                std::max(std::abs(bands[b]), envelope[static_cast<std::size_t>(b)] * releaseCoeff);
+            bucketPeak[static_cast<std::size_t>(b)] =
+                std::max(bucketPeak[static_cast<std::size_t>(b)], envelope[static_cast<std::size_t>(b)]);
+        }
+        if (++held >= samplesPerPeak)
+        {
+            flush();
+            held = 0;
+        }
     }
-    std::vector<float> peaks = aggregateBuckets(low, samplesPerPeak);
-    const auto midPeaks = aggregateBuckets(mid, samplesPerPeak);
-    const auto highPeaks = aggregateBuckets(high, samplesPerPeak);
-    peaks.insert(peaks.end(), midPeaks.begin(), midPeaks.end());
-    peaks.insert(peaks.end(), highPeaks.begin(), highPeaks.end());
+    if (held > 0) flush();
     return peaks;
 }
 
@@ -153,9 +189,12 @@ void requireBandLanesMatchReference(const waveform::PeaksResult& result, const s
         const auto refBase = static_cast<std::size_t>(b) * buckets;
         for (std::size_t i = 0; i < buckets; ++i)
         {
-            requireNear(result.peaks[(lane * buckets + i) * 2U], reference[(refBase + i) * 2U], 1.0e-5, message);
+            const std::string where =
+                std::string(message) + " [band " + std::to_string(b) + " bucket " + std::to_string(i) + "]";
+            requireNear(result.peaks[(lane * buckets + i) * 2U], reference[(refBase + i) * 2U], 1.0e-5,
+                        where.c_str());
             requireNear(result.peaks[(lane * buckets + i) * 2U + 1U], reference[(refBase + i) * 2U + 1U], 1.0e-5,
-                        message);
+                        where.c_str());
         }
     }
 }
@@ -310,10 +349,11 @@ void testSyntheticTonesLandInTheirBands()
     const auto result = waveform::computePeaks(file, formats(), waveform::kDefaultPeaksPerSecond);
     const int samplesPerPeak = static_cast<int>(sampleRate / static_cast<double>(result.peaksPerSecond));
     const int perSegment = segmentSamples / samplesPerPeak;
-    // Each tone starts and stops mid-cycle, and its last quarter-cycle carries
-    // a DC-ish mean that the long low-pass spreads a few hundred samples past
-    // the segment boundary — dominance is asserted over interior buckets only.
-    const int guard = 8;
+    // Each tone starts and stops mid-cycle, and both the long low-pass and the
+    // envelope's ~100 ms release carry the previous segment's energy a few
+    // hundred samples past the boundary — dominance is asserted over the
+    // middle third of each segment only.
+    const int guard = perSegment / 3;
     const int s1 = guard, e1 = perSegment - guard;
     const int s2 = perSegment + guard, e2 = 2 * perSegment - guard;
     const int s3 = 2 * perSegment + guard, e3 = 3 * perSegment - guard;
@@ -332,6 +372,94 @@ void testSyntheticTonesLandInTheirBands()
             "8 kHz tone must dominate the high band over mid");
     require(lanePeakAcross(result, lowLane + 2, s3, e3) > 4.0F * lanePeakAcross(result, lowLane, s3, e3),
             "8 kHz tone must dominate the high band over low");
+}
+
+void testBandEnvelopeFollowerBehaviour()
+{
+    // The follower is tested against an impulse so its own maths — instant
+    // attack, symmetric ±amplitude pairs, geometric release — is checked
+    // independently of the chunked zero-phase filtering (whose reference the
+    // other tests already cover).
+    const auto dir = makeTempDir("waveform-envelope");
+    const auto file = dir.getChildFile("impulse.wav");
+    const double sampleRate = 44100.0;
+    const int numSamples = 2000;
+    std::vector<float> samples(static_cast<std::size_t>(numSamples), 0.0F);
+    samples[static_cast<std::size_t>(40)] = 0.8F;
+    writeWav(file, {samples}, sampleRate);
+
+    const auto result = waveform::computePeaks(file, formats(), waveform::kDefaultPeaksPerSecond);
+    const int samplesPerPeak = static_cast<int>(sampleRate / static_cast<double>(result.peaksPerSecond));
+    const auto buckets = static_cast<std::size_t>(result.bucketsPerLane());
+
+    // Symmetric ±amplitude pairs in every band lane, every bucket.
+    for (int lane = 1; lane <= 3; ++lane)
+    {
+        for (std::size_t i = 0; i < buckets; ++i)
+        {
+            const float lo = result.peaks[(static_cast<std::size_t>(lane) * buckets + i) * 2U];
+            const float hi = result.peaks[(static_cast<std::size_t>(lane) * buckets + i) * 2U + 1U];
+            require(lo <= 0.0F && hi >= 0.0F, "band envelope must be non-negative");
+            requireNear(hi, -lo, 1.0e-6, "band envelope pairs must be symmetric");
+        }
+    }
+
+    // Immediate response: every band's envelope has risen in the impulse's own
+    // bucket (the first), never smeared backwards or delayed past it.
+    for (int lane = 1; lane <= 3; ++lane)
+    {
+        const float peak = result.peaks[(static_cast<std::size_t>(lane) * buckets) * 2U + 1U];
+        require(peak > 0.0F, "band envelope must respond within the impulse bucket");
+    }
+
+    // Release: once the filter tail has passed (~2 kernel radii), consecutive
+    // bucket peaks decay geometrically at releaseCoeff^samplesPerPeak.
+    const float releaseCoeff =
+        static_cast<float>(std::exp(-1.0 / (sampleRate * kBandEnvelopeReleaseSeconds)));
+    const float expectedRatio = std::pow(releaseCoeff, static_cast<float>(samplesPerPeak));
+    for (int lane = 1; lane <= 3; ++lane)
+    {
+        for (std::size_t i = 5; i + 1 < buckets && i < 12; ++i)
+        {
+            const float current = result.peaks[(static_cast<std::size_t>(lane) * buckets + i) * 2U + 1U];
+            const float next = result.peaks[(static_cast<std::size_t>(lane) * buckets + i + 1) * 2U + 1U];
+            require(current > 0.0F, "impulse decay must still be present mid-file");
+            requireNear(next / current, expectedRatio, expectedRatio * 0.01,
+                        "band envelope must decay at the release rate");
+        }
+    }
+}
+
+void testBandEnvelopeHidesCarrierRipple()
+{
+    // A sustained bass tone's raw low-band extrema swing from ~0 to its peak
+    // with the carrier; the envelope must hold near the peak instead, so the
+    // displayed bass contour no longer shows the individual oscillations.
+    const auto dir = makeTempDir("waveform-envelope-ripple");
+    const auto file = dir.getChildFile("sustained.wav");
+    const double sampleRate = 44100.0;
+    const int numSamples = 44100;
+    std::vector<float> samples(static_cast<std::size_t>(numSamples));
+    for (int i = 0; i < numSamples; ++i)
+        samples[static_cast<std::size_t>(i)] =
+            static_cast<float>(0.5 * std::sin(2.0 * juce::MathConstants<double>::pi * 55.0 * i / sampleRate));
+    writeWav(file, {samples}, sampleRate);
+
+    const auto result = waveform::computePeaks(file, formats(), waveform::kDefaultPeaksPerSecond);
+    const auto buckets = static_cast<std::size_t>(result.bucketsPerLane());
+    float highest = 0.0F;
+    float lowest = std::numeric_limits<float>::infinity();
+    for (std::size_t i = 4; i + 1 < buckets; ++i)
+    {
+        // Skip the first buckets: the sine's fade-in from zero and the zero-phase
+        // filters' short pre-response live there.
+        const float peak = result.peaks[(1U * buckets + i) * 2U + 1U];
+        highest = std::max(highest, peak);
+        lowest = std::min(lowest, peak);
+    }
+    require(highest > 0.0F, "sustained bass envelope must be present");
+    require((highest - lowest) / highest < 0.25,
+            "sustained bass envelope must not show carrier ripple bucket to bucket");
 }
 
 void testSilenceStaysSilent()
@@ -363,8 +491,9 @@ void testPeaksCacheRoundTripAndVersionBump()
     require(loaded.peaks == computed.peaks, "cache round trip must keep every lane value");
     require(loaded.sampleRate == computed.sampleRate, "cache round trip must keep sampleRate");
 
-    // A cache entry rewritten with the pre-band version must be treated as
-    // stale so the existing cache-miss path regenerates it.
+    // A cache entry rewritten with any older version (here: the pre-envelope
+    // version 3, whose band lanes hold raw extrema) must be treated as stale
+    // so the existing cache-miss path regenerates it.
     const auto staleSource = dir.getChildFile("stale-source.wav");
     writeWav(staleSource, {std::vector<float>(100, 0.5F)}, 44100.0);
     const PeaksCache oldCache(dir.getChildFile("old"));
@@ -375,12 +504,12 @@ void testPeaksCacheRoundTripAndVersionBump()
         juce::FileOutputStream rewrite(entry);
         require(rewrite.openedOk(), "cache rewrite should open");
         require(rewrite.setPosition(4), "cache rewrite should reach the version field");
-        const std::uint8_t two = 2;
-        rewrite.write(&two, 1);
+        const std::uint8_t three = 3;
+        rewrite.write(&three, 1);
         rewrite.flush();
     }
     const auto after = oldCache.tryLoad(staleSource, waveform::kDefaultPeaksPerSecond);
-    require(after.peaks.empty(), "version-2 cache entries must be treated as stale");
+    require(after.peaks.empty(), "older-version cache entries must be treated as stale");
 }
 } // namespace
 
@@ -393,8 +522,12 @@ void addWaveformTests(std::vector<TestCase>& tests)
     tests.push_back({"Waveform chunked band filtering matches full buffer at seams and endpoints",
                      testChunkedFilteringMatchesAtBoundariesAndEndpoints});
     tests.push_back({"Waveform synthetic tones land in low/mid/high lanes", testSyntheticTonesLandInTheirBands});
+    tests.push_back({"Waveform band envelope attacks instantly, stays symmetric, decays at the release rate",
+                     testBandEnvelopeFollowerBehaviour});
+    tests.push_back({"Waveform band envelope holds a sustained tone without carrier ripple",
+                     testBandEnvelopeHidesCarrierRipple});
     tests.push_back({"Waveform silence produces zero peaks in every lane", testSilenceStaysSilent});
-    tests.push_back({"PeaksCache round trip keeps band lanes and version 2 regenerates",
+    tests.push_back({"PeaksCache round trip keeps band lanes and older versions regenerate",
                      testPeaksCacheRoundTripAndVersionBump});
 }
 

@@ -30,7 +30,7 @@ import type {
  * Cache-file binary layout (mirrors `backend/src/PeaksCache.cpp`):
  *
  *   bytes  0..3   u32 LE magic       — 0x53445057 ('SDPW')
- *   bytes  4..7   u32 LE version     — 3
+ *   bytes  4..7   u32 LE version     — 4
  *   bytes  8..11  u32 LE peaksPerSec
  *   bytes 12..15  u32 LE peakCount   — (min, max) pair count PER LANE
  *   bytes 16..19  u32 LE laneCount   — 1 (summary only), 3 (summary + L/R),
@@ -42,7 +42,7 @@ import type {
  *                 frequency-band lanes low / mid / high.
  */
 const PEAKS_FILE_MAGIC = 0x53445057
-const PEAKS_FILE_VERSION = 3
+const PEAKS_FILE_VERSION = 4
 const PEAKS_FILE_HEADER_SIZE = 28
 const PEAKS_MAX_LANES = 8
 
@@ -51,8 +51,9 @@ export interface ParsedPeaksCache {
   readonly summary: Float32Array
   /** Per-channel lanes for stereo (index 0 = left, 1 = right); empty otherwise. */
   readonly channels: Float32Array[]
-  /** Frequency-band lanes [low, mid, high]; empty when the file predates them
-   *  or carries fewer lanes than the band layouts require. */
+  /** Frequency-band lanes [low, mid, high], each a symmetric peak envelope
+   *  (fast attack, ~100 ms release) rather than raw band extrema; empty when
+   *  the file predates them or carries fewer lanes than the band layouts. */
   readonly bands: Float32Array[]
   readonly laneCount: number
 }

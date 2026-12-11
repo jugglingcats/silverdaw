@@ -14,7 +14,9 @@ namespace
 // Versioned fixed offsets avoid struct-padding mismatches being read as valid cache data.
 constexpr std::uint32_t kCacheMagic = 0x53445057U; // 'SDPW' little-endian
 // 3: frequency-band lanes added (stereo = summary,L,R,low,mid,high; other = summary,low,mid,high).
-constexpr std::uint32_t kCacheVersion = 3U;
+// 4: band lanes hold a stylised peak envelope (fast attack / ~100 ms release),
+//    not raw band extrema — stale raw-band peaks must not be displayed.
+constexpr std::uint32_t kCacheVersion = 4U;
 
 constexpr int kOffMagic = 0;
 constexpr int kOffVersion = 4;
